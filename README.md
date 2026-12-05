@@ -34,7 +34,7 @@ Giấy phép: [MIT](LICENSE).
 
 ```bash
 sudo apt-get install -y git        # nếu chưa có
-sudo git clone https://github.com/<chủ-repo>/<tên-repo>.git /opt/qlvb
+sudo git clone https://github.com/GoSatoruu/quan_ly_van_ban.git /opt/qlvb
 cd /opt/qlvb
 sudo bash deploy/install.sh          # hỏi từng bước
 ```

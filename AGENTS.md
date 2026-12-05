@@ -29,7 +29,7 @@ Mọi script in dòng cuối `QLVB_KET_QUA=<trạng thái>` và trả mã thoát
 Yêu cầu: Ubuntu 22.04/24.04, quyền sudo, có Internet. Script tự cài Docker nếu thiếu.
 
 ```bash
-sudo git clone https://github.com/<chủ-repo>/<tên-repo>.git /opt/qlvb
+sudo git clone https://github.com/GoSatoruu/quan_ly_van_ban.git /opt/qlvb
 cd /opt/qlvb
 sudo QLVB_DOMAIN=vanban.example.com \
      CLOUDFLARE_TUNNEL_TOKEN='<token>' \
