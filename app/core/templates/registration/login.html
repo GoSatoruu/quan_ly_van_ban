@@ -1,0 +1,27 @@
+{% extends "core/base.html" %}
+{% block title %}Đăng nhập{% endblock %}
+{% block main_class %}login-main{% endblock %}
+{% block content %}
+<div class="login-split">
+  <section class="login-hero" aria-hidden="true">
+    <span class="seal seal-lg"><span>VB</span></span>
+    <p class="hero-kicker">Sổ văn bản &amp; nhiệm vụ</p>
+    <ol class="hero-ro">
+      <li>Rõ việc</li><li>Rõ người</li><li>Rõ thời gian</li>
+      <li>Rõ trách nhiệm</li><li>Rõ sản phẩm</li><li>Rõ thẩm quyền</li>
+    </ol>
+  </section>
+  <section class="card login">
+    <div class="kicker">Đăng nhập</div>
+    <h1>Quản lý văn bản &amp; nhiệm vụ</h1>
+    {% if form.errors %}{% for e in form.non_field_errors %}<p class="error">{{ e }}</p>{% empty %}<p class="error">Tên đăng nhập hoặc mật khẩu không đúng.</p>{% endfor %}{% endif %}
+    <form method="post" action="{% url 'login' %}">
+      {% csrf_token %}
+      <label>Tên đăng nhập<input name="username" autocomplete="username" autofocus required value="{{ form.username.value|default:'' }}"></label>
+      <label>Mật khẩu<input type="password" name="password" autocomplete="current-password" required></label>
+      <input type="hidden" name="next" value="{{ next }}">
+      <button class="btn primary btn-block">Đăng nhập</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

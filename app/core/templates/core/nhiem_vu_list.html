@@ -1,0 +1,120 @@
+{% extends "core/base.html" %}
+{% load qlvb %}
+{% block title %}Nhiệm vụ{% endblock %}
+{% block page_head %}
+<header class="page-head">
+  <div>
+    <div class="kicker">Sổ theo dõi</div>
+    <h1>Nhiệm vụ{% if don_vi %} <span class="h1-sub">· {{ don_vi }}</span>{% endif %}</h1>
+  </div>
+  <p class="page-lede">Mỗi nhiệm vụ đi từ văn bản chỉ đạo đến văn bản kết quả, đủ <em>6 rõ</em> mới được bắt đầu.</p>
+</header>
+{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <form method="get" class="search">
+    <input type="search" name="q" value="{{ q }}" placeholder="Tìm mã, tên, nội dung, số văn bản, người chủ trì…">
+    <input type="hidden" name="loc" value="{{ loc }}">
+  </form>
+  {% if ds_don_vi %}
+  <form method="get" class="filter">
+    <input type="hidden" name="loc" value="{{ loc }}"><input type="hidden" name="q" value="{{ q }}">
+    <select name="don_vi" onchange="this.form.submit()">
+      <option value="">Tất cả đơn vị</option>
+      {% for d in ds_don_vi %}<option value="{{ d }}" {% if d == don_vi %}selected{% endif %}>{{ d }}</option>{% endfor %}
+    </select>
+  </form>
+  {% endif %}
+  <a class="btn primary" href="{% url 'nv_tao' %}">+ Nhiệm vụ</a>
+</div>
+
+<nav class="ledger" aria-label="Bộ lọc nhiệm vụ">
+  {% for k, nhan in bo_loc %}
+    <a href="{% url_loc loc=k %}" class="ledger-card lc-{{ k }}{% if loc == k %} active{% endif %}"{% if loc == k %} aria-current="page"{% endif %}>
+      <span class="lc-num">{% for kk, v in dem.items %}{% if kk == k %}{{ v }}{% endif %}{% endfor %}</span>
+      <span class="lc-label">{{ nhan }}</span>
+    </a>
+  {% endfor %}
+</nav>
+
+<div class="table-wrap">
+<table class="grid">
+  <thead>
+    <tr>
+      <th class="w-ma">Mã</th><th>Nhiệm vụ · 6 rõ</th><th>VB đầu vào / Chỉ đạo</th><th>Chủ trì</th><th class="hide-sm">Đơn vị</th>
+      <th class="w-han">Hạn</th><th class="w-kq">VB kết quả</th><th class="w-tt">Trạng thái</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for nv in trang %}
+    <tr data-url="{% url 'nv_chi_tiet' nv.pk %}" data-id="{{ nv.pk }}" tabindex="0" class="st-{{ nv.trang_thai }} {{ nv|lop_han }}" style="--i: {{ forloop.counter0 }}">
+      <td><span class="code">{{ nv.ma }}</span></td>
+      <td class="task-cell">
+        <div class="task-title">
+          {% if nv.uu_tien >= 3 %}<span class="pri pri-{{ nv.uu_tien }}">{{ nv.get_uu_tien_display }}</span>{% endif %}
+          {{ nv.tieu_de }}
+        </div>
+        {% with ro=nv|sau_ro %}{% with dat=ro|so_dat %}
+        <div class="ro-meter{% if dat == 6 %} full{% endif %}" title="Đủ {{ dat }}/6 rõ{% for ten, ok in ro %}{% if not ok %} · thiếu {{ ten|lower }}{% endif %}{% endfor %}">
+          {% for ten, ok in ro %}<i class="{% if ok %}on{% endif %}" aria-hidden="true"></i>{% endfor %}
+          <span>{{ dat }}/6 rõ</span>
+        </div>
+        {% endwith %}{% endwith %}
+      </td>
+      <td class="small">
+        <div class="doc-list">
+        {% for vb in nv.dau_vao.all %}
+          {% if vb.file %}
+            <button type="button" class="doc-chip doc-chip-in"
+              data-preview-url="{% url 'vb_xem' vb.pk %}"
+              data-download-url="{% url 'vb_tai' vb.pk %}?dl=1"
+              data-preview-title="{{ vb.ten_ngan }} – {{ vb.trich_yeu|truncatechars:80 }}"
+              data-preview-badge="VB đầu vào / Chỉ đạo"
+              data-preview-type="{{ vb.loai_xem_truoc }}"
+              title="Xem trước {{ vb.ten_ngan }}">{{ vb.ten_ngan }}</button>
+          {% else %}
+            <span class="doc-chip" title="{{ vb.trich_yeu|truncatechars:80 }}">{{ vb.ten_ngan }}</span>
+          {% endif %}
+        {% empty %}
+          <span class="muted">{{ nv.nguon_giao_viec|default:"—"|truncatechars:40 }}</span>
+        {% endfor %}
+        </div>
+      </td>
+      <td>{{ nv.chu_tri|ten|default:"—" }}</td>
+      <td class="hide-sm small">{{ nv.don_vi|default:"—" }}</td>
+      <td class="due-cell">
+        <span class="due-date">{{ nv.han_hoan_thanh|date:"d/m/Y"|default:"—" }}</span>
+        {% with h=nv|nhan_han %}{% if h %}<span class="due-pill {{ nv|lop_han }}">{{ h }}</span>{% endif %}{% endwith %}
+      </td>
+      <td class="small">
+        {% with td=nv.tien_do_dau_ra %}<span class="out-count{% if td.1 and td.0 == td.1 %} ok{% endif %}">{{ td.0 }}/{{ td.1 }} đã nộp</span>{% endwith %}
+        <div class="doc-list">
+        {% for d in nv.dau_ra.all %}
+          {% if d.van_ban %}
+            {% if d.van_ban.file %}
+              <button type="button" class="doc-chip doc-chip-out"
+                data-preview-url="{% url 'vb_xem' d.van_ban.pk %}"
+                data-download-url="{% url 'vb_tai' d.van_ban.pk %}?dl=1"
+                data-preview-title="{{ d.van_ban.ten_ngan }} – {{ d.van_ban.trich_yeu|truncatechars:80 }}"
+                data-preview-badge="VB kết quả"
+                data-preview-type="{{ d.van_ban.loai_xem_truoc }}"
+                title="Xem trước {{ d.van_ban.ten_ngan }}">{{ d.van_ban.ten_ngan }}</button>
+            {% else %}
+              <span class="doc-chip" title="{{ d.van_ban.trich_yeu|truncatechars:80 }}">{{ d.van_ban.ten_ngan }}</span>
+            {% endif %}
+          {% endif %}
+        {% endfor %}
+        </div>
+      </td>
+      <td><span class="badge tt-{{ nv.trang_thai }}">{{ nv.get_trang_thai_display }}</span></td>
+    </tr>
+  {% empty %}
+    <tr class="empty"><td colspan="8"><div class="empty-state"><span class="seal seal-ghost" aria-hidden="true"><span>∅</span></span><p>Không có nhiệm vụ nào trong mục này.</p><a class="btn primary" href="{% url 'nv_tao' %}">+ Giao nhiệm vụ mới</a></div></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% include "core/_phan_trang.html" %}
+{% endblock %}
+
+{% block drawer %}{% url 'nv_chi_tiet' 0 as url_template %}{% include "core/_drawer.html" with url_template=url_template %}{% endblock %}

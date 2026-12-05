@@ -1,0 +1,6 @@
+<label class="field{% if f.errors %} has-error{% endif %}">
+  <span>{{ f.label }}{% if f.field.required %} <b class="req">*</b>{% endif %}</span>
+  {{ f }}
+  {% if f.help_text %}<small class="muted">{{ f.help_text }}</small>{% endif %}
+  {% for e in f.errors %}<small class="error">{{ e }}</small>{% endfor %}
+</label>

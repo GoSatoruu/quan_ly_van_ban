@@ -1,0 +1,270 @@
+{% load qlvb %}{% url 'nv_hanh_dong' nv.pk as act %}
+<div class="d-head">
+  <div>
+    <div class="mono muted">{{ nv.ma }} · <span class="badge tt-{{ nv.trang_thai }}">{{ nv.get_trang_thai_display }}</span>
+      {% if nv.uu_tien >= 3 %}<span class="pri pri-{{ nv.uu_tien }}">{{ nv.get_uu_tien_display }}</span>{% endif %}</div>
+    <h2>{{ nv.tieu_de }}</h2>
+  </div>
+  <div class="d-head-actions">
+    {% if q_sua %}<a class="btn" href="{% url 'nv_sua' nv.pk %}">Sửa</a>{% endif %}
+    <button class="btn icon" data-close title="Đóng (Esc)">✕</button>
+  </div>
+</div>
+
+{% if thieu and nv.dang_mo %}
+<div class="warn">
+  <strong>Chưa đủ 6 rõ</strong>
+  <ul>{% for nhom, mo_ta in thieu %}<li><b>{{ nhom }}:</b> {{ mo_ta }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{# ---------------- Thanh thao tác theo trạng thái ---------------- #}
+{% if q_bat_dau or q_gui_duyet or q_nghiem_thu or q_tam_dung or q_tiep_tuc or q_huy or q_mo_lai %}
+<div class="actions">
+  {% if q_bat_dau %}
+  <form method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+    <button class="btn primary" name="hanh_dong" value="bat_dau" {% if thieu %}disabled title="Cần đủ 6 rõ"{% endif %}>Bắt đầu thực hiện</button></form>
+  {% endif %}
+  {% if q_gui_duyet %}
+  <form method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+    <button class="btn primary" name="hanh_dong" value="gui_duyet" data-confirm="Gửi toàn bộ đầu ra cho người duyệt?">Gửi duyệt</button></form>
+  {% endif %}
+  {% if q_nghiem_thu %}
+  <form method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+    <button class="btn primary" name="hanh_dong" value="hoan_thanh" data-confirm="Nghiệm thu, đóng nhiệm vụ?">Nghiệm thu hoàn thành</button></form>
+  <button class="btn" data-toggle="#f-tra-lai">Trả lại…</button>
+  {% endif %}
+  {% if q_tiep_tuc %}
+  <form method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+    <button class="btn" name="hanh_dong" value="tiep_tuc">Tiếp tục</button></form>
+  {% endif %}
+  {% if q_tam_dung %}<button class="btn" data-toggle="#f-tam-dung">Tạm dừng…</button>{% endif %}
+  {% if q_huy %}<button class="btn danger-text" data-toggle="#f-huy">Huỷ…</button>{% endif %}
+  {% if q_mo_lai %}<button class="btn" data-toggle="#f-mo-lai">Mở lại…</button>{% endif %}
+  <form method="post" action="{{ act }}" data-confirm="Ẩn nhiệm vụ này khỏi danh sách? (Khôi phục được trong trang Quản trị)">{% csrf_token %}
+    <button class="btn link-btn muted" name="hanh_dong" value="an">Ẩn</button></form>
+</div>
+{% if q_mo_lai %}
+<form id="f-mo-lai" class="inline-form hidden" method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+  <input type="hidden" name="hanh_dong" value="mo_lai">
+  <textarea name="noi_dung" rows="2" placeholder="Lý do mở lại (bắt buộc)" required></textarea>
+  <button class="btn">Xác nhận mở lại</button>
+</form>
+{% endif %}
+{% if q_nghiem_thu %}
+<form id="f-tra-lai" class="inline-form hidden" method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+  <input type="hidden" name="hanh_dong" value="tra_lai">
+  <textarea name="noi_dung" rows="2" placeholder="Lý do trả lại (bắt buộc)" required></textarea>
+  <button class="btn">Xác nhận trả lại</button>
+</form>
+{% endif %}
+{% if q_tam_dung %}
+<form id="f-tam-dung" class="inline-form hidden" method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+  <input type="hidden" name="hanh_dong" value="tam_dung">
+  <textarea name="noi_dung" rows="2" placeholder="Lý do tạm dừng (bắt buộc)" required></textarea>
+  <button class="btn">Xác nhận tạm dừng</button>
+</form>
+{% endif %}
+{% if q_huy %}
+<form id="f-huy" class="inline-form hidden" method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+  <input type="hidden" name="hanh_dong" value="huy">
+  <textarea name="noi_dung" rows="2" placeholder="Lý do huỷ (bắt buộc)" required></textarea>
+  <button class="btn danger">Xác nhận huỷ</button>
+</form>
+{% endif %}
+{% endif %}
+
+{# ---------------- 1. Rõ việc ---------------- #}
+<section class="ro">
+  <h3><span class="num">1</span> Rõ việc</h3>
+  {% if nv.noi_dung %}<div class="pre">{{ nv.noi_dung }}</div>{% else %}<p class="muted">Chưa có nội dung.</p>{% endif %}
+  {% if nv.pham_vi %}<p><b>Phạm vi:</b> {{ nv.pham_vi|linebreaksbr }}</p>{% endif %}
+  <div class="label">Văn bản đầu vào / Văn bản chỉ đạo</div>
+  <ul class="docs">
+    {% for vb in dau_vao %}
+      <li>
+        <div>
+          <span class="tag">{{ vb.get_loai_display }}</span> <b>{{ vb.ten_ngan }}</b>{% if vb.ngay_ban_hanh %} ngày {{ vb.ngay_ban_hanh|date:"d/m/Y" }}{% endif %} – {{ vb.trich_yeu|truncatechars:120 }}
+        </div>
+        <div class="doc-actions">
+          {% if vb.file %}
+            <button type="button" class="link"
+              data-preview-url="{% url 'vb_xem' vb.pk %}"
+              data-download-url="{% url 'vb_tai' vb.pk %}?dl=1"
+              data-preview-title="{{ vb.ten_ngan }} – {{ vb.trich_yeu|truncatechars:80 }}"
+              data-preview-badge="VB đầu vào / Chỉ đạo"
+              data-preview-type="{{ vb.loai_xem_truoc }}">Xem trước</button>
+            <a href="{% url 'vb_tai' vb.pk %}?dl=1">Tải về</a>
+          {% else %}
+            <span class="small muted">(Chưa có tệp)</span>
+          {% endif %}
+        </div>
+      </li>
+    {% empty %}<li class="muted">Không có văn bản đầu vào.</li>{% endfor %}
+  </ul>
+  {% if nv.nguon_giao_viec %}<p><b>Nguồn giao việc khác:</b> {{ nv.nguon_giao_viec }}</p>{% endif %}
+</section>
+
+{# ---------------- 2. Rõ người ---------------- #}
+<section class="ro">
+  <h3><span class="num">2</span> Rõ người</h3>
+  <dl class="kv">
+    <dt>Chủ trì</dt><dd>{{ nv.chu_tri|default:"—" }}{% if nv.chu_tri.dien_thoai %} <span class="small muted">· {{ nv.chu_tri.dien_thoai }}</span>{% endif %}</dd>
+    <dt>Phối hợp</dt><dd>{% for u in phoi_hop %}{{ u }}{% if not forloop.last %}; {% endif %}{% empty %}—{% endfor %}</dd>
+  </dl>
+</section>
+
+{# ---------------- 3. Rõ thời gian ---------------- #}
+<section class="ro">
+  <h3><span class="num">3</span> Rõ thời gian</h3>
+  <dl class="kv">
+    <dt>Hạn hoàn thành</dt>
+    <dd class="{{ nv|lop_han }}">{{ nv.han_hoan_thanh|date:"d/m/Y"|default:"—" }} {% with h=nv|nhan_han %}{% if h %}({{ h }}){% endif %}{% endwith %}</dd>
+    {% if nv.hoan_thanh_luc %}<dt>Hoàn thành lúc</dt><dd>{{ nv.hoan_thanh_luc|date:"H:i d/m/Y" }}</dd>{% endif %}
+  </dl>
+  <div class="label">Mốc tiến độ</div>
+  <ul class="checklist">
+    {% for m in moc %}
+    <li class="{% if m.hoan_thanh_luc %}done{% elif m.qua_han %}han-qua{% endif %}">
+      {% if q_moc %}
+      <form method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next"><input type="hidden" name="moc_id" value="{{ m.pk }}">
+        <button class="check" name="hanh_dong" value="xong_moc" title="Đánh dấu">{% if m.hoan_thanh_luc %}☑{% else %}☐{% endif %}</button>
+      </form>
+      {% else %}<span class="check">{% if m.hoan_thanh_luc %}☑{% else %}☐{% endif %}</span>{% endif %}
+      <span class="grow">{{ m.ten }}{% if m.han %} <span class="small muted">· hạn {{ m.han|date:"d/m/Y" }}</span>{% endif %}</span>
+      {% if q_moc %}
+      <form method="post" action="{{ act }}" data-confirm="Xoá mốc này?">{% csrf_token %}<input type="hidden" name="next"><input type="hidden" name="moc_id" value="{{ m.pk }}">
+        <button class="link small" name="hanh_dong" value="xoa_moc">xoá</button></form>
+      {% endif %}
+    </li>
+    {% empty %}<li class="muted">Chưa có mốc.</li>{% endfor %}
+  </ul>
+  {% if q_moc %}
+  <form class="row-form" method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+    <input type="hidden" name="hanh_dong" value="them_moc">
+    <input name="ten" placeholder="Tên mốc mới" required>
+    <input type="date" name="han">
+    <button class="btn">Thêm</button>
+  </form>
+  {% endif %}
+</section>
+
+{# ---------------- 4. Rõ sản phẩm ---------------- #}
+<section class="ro">
+  <h3><span class="num">4</span> Rõ sản phẩm <span class="small muted">— văn bản kết quả (đầu ra)</span></h3>
+  {% for d in dau_ra %}
+  <div class="output out-{{ d.trang_thai }}">
+    <div class="out-head">
+      <span class="tag">{{ d.get_loai_van_ban_display }}</span>
+      <b class="grow">{{ d.mo_ta }}</b>
+      <span class="badge dr-{{ d.trang_thai }}">{{ d.get_trang_thai_display }}</span>
+    </div>
+    {% if d.tieu_chi %}<div class="small"><b>Tiêu chí đạt:</b> {{ d.tieu_chi|linebreaksbr }}</div>{% endif %}
+    {% if d.van_ban %}
+      <div class="small">Văn bản kết quả: <b>{{ d.van_ban.ten_ngan }}</b> – {{ d.van_ban.trich_yeu|truncatechars:90 }}
+        <span class="doc-actions">
+          {% if d.van_ban.file %}
+            <button type="button" class="link"
+              data-preview-url="{% url 'vb_xem' d.van_ban.pk %}"
+              data-download-url="{% url 'vb_tai' d.van_ban.pk %}?dl=1"
+              data-preview-title="{{ d.van_ban.ten_ngan }} – {{ d.van_ban.trich_yeu|truncatechars:80 }}"
+              data-preview-badge="VB kết quả"
+              data-preview-type="{{ d.van_ban.loai_xem_truoc }}">Xem trước</button>
+            <a href="{% url 'vb_tai' d.van_ban.pk %}?dl=1">Tải về</a>
+          {% else %}
+            <span class="muted">(Chưa có tệp)</span>
+          {% endif %}
+        </span>
+      </div>
+    {% endif %}
+    {% if d.nhan_xet %}<div class="small note"><b>Nhận xét:</b> {{ d.nhan_xet }}</div>{% endif %}
+
+    <div class="out-actions">
+      {% if q_nop and d.trang_thai != 'dat' %}
+        <button class="link" data-toggle="#gan-{{ d.pk }}">{% if d.van_ban %}Thay văn bản{% else %}Gắn văn bản{% endif %}</button>
+        {% if d.van_ban %}
+        <form method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next"><input type="hidden" name="dau_ra_id" value="{{ d.pk }}">
+          <button class="link" name="hanh_dong" value="go_dau_ra">Gỡ</button></form>
+        {% endif %}
+      {% endif %}
+      {% if q_dau_ra and d.trang_thai != 'dat' %}
+        <form method="post" action="{{ act }}" data-confirm="Xoá đầu ra yêu cầu này?">{% csrf_token %}<input type="hidden" name="next"><input type="hidden" name="dau_ra_id" value="{{ d.pk }}">
+          <button class="link danger-text" name="hanh_dong" value="xoa_dau_ra">Xoá yêu cầu</button></form>
+      {% endif %}
+    </div>
+
+    {% if q_nop and d.trang_thai != 'dat' %}
+    <form id="gan-{{ d.pk }}" class="inline-form hidden" method="post" action="{{ act }}" enctype="multipart/form-data">
+      {% csrf_token %}<input type="hidden" name="next">
+      <input type="hidden" name="hanh_dong" value="gan_dau_ra"><input type="hidden" name="dau_ra_id" value="{{ d.pk }}">
+      <label>Chọn văn bản đã có
+        <select name="van_ban_id" data-switch="#moi-{{ d.pk }}">
+          <option value="">— Tải lên văn bản mới —</option>
+          {% for vb in van_ban_chon %}<option value="{{ vb.pk }}">{{ vb }}</option>{% endfor %}
+        </select>
+      </label>
+      <div id="moi-{{ d.pk }}" class="grid2">
+        <label>Số, ký hiệu<input name="vb-so_ky_hieu"></label>
+        <label>Ngày ban hành<input type="date" name="vb-ngay_ban_hanh"></label>
+        <label>Loại<select name="vb-loai">{% for v, n in loai_van_ban %}<option value="{{ v }}" {% if v == d.loai_van_ban %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+        <label>Chiều<select name="vb-chieu"><option value="di">Văn bản đi</option><option value="noi_bo">Nội bộ</option></select></label>
+        <label class="span2">Trích yếu<textarea name="vb-trich_yeu" rows="2">{{ d.mo_ta }}</textarea></label>
+        <label class="span2">Tệp<input type="file" name="vb-file"></label>
+      </div>
+      <button class="btn primary">Nộp đầu ra</button>
+    </form>
+    {% endif %}
+
+    {% if q_danh_gia %}
+    <form class="inline-form" method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+      <input type="hidden" name="hanh_dong" value="danh_gia_dau_ra"><input type="hidden" name="dau_ra_id" value="{{ d.pk }}">
+      <textarea name="nhan_xet" rows="1" placeholder="Nhận xét (bắt buộc khi trả lại)">{{ d.nhan_xet }}</textarea>
+      <div class="btns">
+        <button class="btn ok-btn" name="ket_qua" value="dat">Đạt</button>
+        <button class="btn" name="ket_qua" value="tra_lai">Trả lại</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+  {% empty %}<p class="muted">Chưa có đầu ra yêu cầu.</p>{% endfor %}
+
+  {% if q_dau_ra %}
+  <button class="link" data-toggle="#them-dau-ra">+ Thêm đầu ra yêu cầu</button>
+  <form id="them-dau-ra" class="inline-form hidden" method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+    <input type="hidden" name="hanh_dong" value="them_dau_ra">
+    <div class="grid2">
+      <label>Loại<select name="loai_van_ban">{% for v, n in loai_van_ban %}<option value="{{ v }}" {% if v == 'BC' %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+      <label>Sản phẩm yêu cầu<input name="mo_ta" required></label>
+      <label class="span2">Tiêu chí đạt<textarea name="tieu_chi" rows="2"></textarea></label>
+    </div>
+    <button class="btn">Thêm</button>
+  </form>
+  {% endif %}
+</section>
+
+{# ---------------- 5. Rõ thẩm quyền ---------------- #}
+<section class="ro">
+  <h3><span class="num">5</span> Rõ thẩm quyền</h3>
+  <dl class="kv">
+    <dt>Người giao</dt><dd>{{ nv.nguoi_giao|default:"—" }}</dd>
+    <dt>Người duyệt</dt><dd>{{ nv.nguoi_duyet|default:"—" }}</dd>
+    <dt>Được tự quyết</dt><dd>{{ nv.quyen_quyet_dinh|linebreaksbr|default:"—" }}</dd>
+  </dl>
+</section>
+
+{# ---------------- 6. Rõ trách nhiệm ---------------- #}
+<section class="ro">
+  <h3><span class="num">6</span> Rõ trách nhiệm</h3>
+  <dl class="kv"><dt>Đơn vị</dt><dd>{{ nv.don_vi|default:"—" }}</dd></dl>
+  <div class="label">Nhật ký</div>
+  <form class="row-form" method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
+    <input type="hidden" name="hanh_dong" value="ghi_chu">
+    <input name="noi_dung" placeholder="Thêm ghi chú, báo cáo tiến độ…" required>
+    <button class="btn">Ghi</button>
+  </form>
+  <ol class="log">
+    {% for k in nhat_ky %}
+      <li><span class="small muted">{{ k.thoi_gian|date:"H:i d/m/Y" }} · {{ k.nguoi|ten }}</span><br><b>{{ k.hanh_dong }}</b>{% if k.noi_dung %}: {{ k.noi_dung }}{% endif %}</li>
+    {% empty %}<li class="muted">Chưa có.</li>{% endfor %}
+  </ol>
+</section>

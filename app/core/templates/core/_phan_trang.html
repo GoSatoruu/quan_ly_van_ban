@@ -1,0 +1,7 @@
+{% load qlvb %}{% if trang.paginator.num_pages > 1 %}
+<div class="pager">
+  {% if trang.has_previous %}<a href="{% url_loc trang=trang.previous_page_number %}">‹ Trước</a>{% endif %}
+  <span>Trang {{ trang.number }}/{{ trang.paginator.num_pages }} · {{ trang.paginator.count }} mục</span>
+  {% if trang.has_next %}<a href="{% url_loc trang=trang.next_page_number %}">Sau ›</a>{% endif %}
+</div>
+{% else %}<div class="pager"><span>{{ trang.paginator.count }} mục</span></div>{% endif %}

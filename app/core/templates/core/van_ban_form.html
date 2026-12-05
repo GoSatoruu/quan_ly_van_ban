@@ -1,0 +1,26 @@
+{% extends "core/base.html" %}
+{% block title %}{% if vb.pk %}Sửa văn bản{% else %}Văn bản mới{% endif %}{% endblock %}
+{% block main_class %}narrow{% endblock %}
+{% block content %}
+<h1>{% if vb.pk %}Sửa văn bản {{ vb.ten_ngan }}{% else %}Văn bản mới{% endif %}</h1>
+<form method="post" enctype="multipart/form-data" class="form">
+  {% csrf_token %}
+  <fieldset>
+    <div class="grid2">
+      {% include "core/_field.html" with f=form.so_ky_hieu %}
+      {% include "core/_field.html" with f=form.ngay_ban_hanh %}
+      {% include "core/_field.html" with f=form.loai %}
+      {% include "core/_field.html" with f=form.chieu %}
+    </div>
+    {% include "core/_field.html" with f=form.co_quan_ban_hanh %}
+    {% include "core/_field.html" with f=form.trich_yeu %}
+    {% include "core/_field.html" with f=form.file %}
+    {% include "core/_field.html" with f=form.ghi_chu %}
+  </fieldset>
+  <div class="form-actions">
+    <button class="btn primary">Lưu</button>
+    {% if not vb.pk %}<button class="btn" name="tao_nhiem_vu" value="1">Lưu & tạo nhiệm vụ</button>{% endif %}
+    <a class="btn" href="{% url 'vb_list' %}{% if vb.pk %}?open={{ vb.pk }}{% endif %}">Huỷ</a>
+  </div>
+</form>
+{% endblock %}

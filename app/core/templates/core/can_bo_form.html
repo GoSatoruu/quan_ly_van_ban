@@ -1,0 +1,24 @@
+{% extends "core/base.html" %}
+{% block title %}{% if cb.pk %}Sửa cán bộ{% else %}Thêm cán bộ{% endif %}{% endblock %}
+{% block main_class %}narrow{% endblock %}
+{% block content %}
+<h1>{% if cb.pk %}{{ cb.ho_ten }}{% else %}Thêm cán bộ{% endif %}</h1>
+<form method="post" class="form">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ next }}">
+  <fieldset>
+    {% include "core/_field.html" with f=form.ho_ten %}
+    <div class="grid2">
+      {% include "core/_field.html" with f=form.chuc_vu %}
+      {% include "core/_field.html" with f=form.don_vi %}
+      {% include "core/_field.html" with f=form.dien_thoai %}
+      {% include "core/_field.html" with f=form.email %}
+    </div>
+    <label class="check-label">{{ form.con_cong_tac }} Còn công tác <span class="small muted">(bỏ chọn để ẩn khỏi danh sách chọn, vẫn giữ lịch sử)</span></label>
+  </fieldset>
+  <div class="form-actions">
+    <button class="btn primary">Lưu</button>
+    <a class="btn" href="{% url 'cb_list' %}">Huỷ</a>
+  </div>
+</form>
+{% endblock %}

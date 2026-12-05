@@ -1,0 +1,63 @@
+{% load qlvb %}
+<div class="d-head">
+  <div>
+    <div class="muted"><span class="tag">{{ vb.get_loai_display }}</span> <span class="badge ch-{{ vb.chieu }}">{{ vb.get_chieu_display }}</span></div>
+    <h2>{{ vb.ten_ngan }}{% if vb.ngay_ban_hanh %} <span class="muted small">ngày {{ vb.ngay_ban_hanh|date:"d/m/Y" }}</span>{% endif %}</h2>
+  </div>
+  <div class="d-head-actions">
+    <a class="btn" href="{% url 'vb_sua' vb.pk %}">Sửa</a>
+    <button class="btn icon" data-close title="Đóng (Esc)">✕</button>
+  </div>
+</div>
+
+<section class="ro">
+  <div class="pre">{{ vb.trich_yeu }}</div>
+  <dl class="kv">
+    <dt>Cơ quan ban hành</dt><dd>{{ vb.co_quan_ban_hanh|default:"—" }}</dd>
+    <dt>Tệp</dt><dd>
+      {% if vb.file %}
+        <span class="doc-actions">
+          <button type="button" class="link"
+            data-preview-url="{% url 'vb_xem' vb.pk %}"
+            data-download-url="{% url 'vb_tai' vb.pk %}?dl=1"
+            data-preview-title="{{ vb.ten_ngan }} – {{ vb.trich_yeu|truncatechars:80 }}"
+            data-preview-badge="{{ vb.get_chieu_display }}"
+            data-preview-type="{{ vb.loai_xem_truoc }}">Xem toàn màn hình</button>
+          <a href="{% url 'vb_tai' vb.pk %}?dl=1">{{ vb.ten_file_goc|default:"Tải về" }}</a>
+        </span>
+      {% else %}—{% endif %}
+    </dd>
+    {% if vb.ghi_chu %}<dt>Ghi chú</dt><dd>{{ vb.ghi_chu|linebreaksbr }}</dd>{% endif %}
+    <dt>Nhập bởi</dt><dd>{{ vb.nguoi_tao|ten|default:"—" }} · {{ vb.ngay_tao|date:"H:i d/m/Y" }}</dd>
+  </dl>
+  {% if vb.file %}
+  <div class="inline-preview">
+    {% if vb.loai_xem_truoc == "image" %}
+      <img src="{% url 'vb_xem' vb.pk %}" alt="{{ vb.ten_file_goc|default:vb.ten_ngan }}" class="inline-preview-img">
+    {% else %}
+      <iframe src="{% url 'vb_xem' vb.pk %}" class="inline-preview-frame" title="Xem trước văn bản {{ vb.ten_ngan }}"></iframe>
+    {% endif %}
+  </div>
+  {% endif %}
+  <a class="btn primary" href="{% url 'nv_tao' %}?dau_vao={{ vb.pk }}">+ Tạo nhiệm vụ từ văn bản này</a>
+</section>
+
+<section class="ro">
+  <h3>Là đầu vào của nhiệm vụ</h3>
+  <ul class="docs">
+    {% for nv in dau_vao_cua %}
+      <li><a href="{% url 'nv_list' %}?loc=tat_ca&open={{ nv.pk }}"><b class="mono">{{ nv.ma }}</b> {{ nv.tieu_de }}</a>
+        <span class="badge tt-{{ nv.trang_thai }}">{{ nv.get_trang_thai_display }}</span> <span class="small muted">· {{ nv.chu_tri|ten }}</span></li>
+    {% empty %}<li class="muted">Không có.</li>{% endfor %}
+  </ul>
+</section>
+
+<section class="ro">
+  <h3>Là đầu ra của nhiệm vụ</h3>
+  <ul class="docs">
+    {% for d in dau_ra_cua %}
+      <li><a href="{% url 'nv_list' %}?loc=tat_ca&open={{ d.nhiem_vu.pk }}"><b class="mono">{{ d.nhiem_vu.ma }}</b> {{ d.nhiem_vu.tieu_de }}</a>
+        <span class="small muted">· {{ d.mo_ta }}</span> <span class="badge dr-{{ d.trang_thai }}">{{ d.get_trang_thai_display }}</span></li>
+    {% empty %}<li class="muted">Không có.</li>{% endfor %}
+  </ul>
+</section>

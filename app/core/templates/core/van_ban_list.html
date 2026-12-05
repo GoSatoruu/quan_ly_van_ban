@@ -1,0 +1,54 @@
+{% extends "core/base.html" %}
+{% load qlvb %}
+{% block title %}Văn bản{% endblock %}
+{% block page_head %}
+<header class="page-head">
+  <div>
+    <div class="kicker">Sổ đăng ký</div>
+    <h1>Văn bản</h1>
+  </div>
+  <p class="page-lede">Văn bản đến, đi và nội bộ — nguồn đầu vào và sản phẩm đầu ra của mọi nhiệm vụ.</p>
+</header>
+{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <form method="get" class="search">
+    <input type="search" name="q" value="{{ q }}" placeholder="Tìm số ký hiệu, trích yếu, cơ quan ban hành…">
+    <input type="hidden" name="chieu" value="{{ chieu }}">
+  </form>
+  <a class="btn primary" href="{% url 'vb_tao' %}">+ Văn bản</a>
+</div>
+<div class="tabs">
+  <a href="{% url_loc chieu='' %}" class="{% if not chieu %}active{% endif %}">Tất cả</a>
+  {% for v, n in ds_chieu %}<a href="{% url_loc chieu=v %}" class="{% if chieu == v %}active{% endif %}">{{ n }}</a>{% endfor %}
+</div>
+<div class="table-wrap">
+<table class="grid">
+  <thead><tr><th>Số, ký hiệu</th><th class="w-han">Ngày</th><th class="hide-sm">Loại</th><th>Trích yếu</th><th class="hide-sm">Cơ quan ban hành</th><th class="w-tt">Chiều</th></tr></thead>
+  <tbody>
+  {% for vb in trang %}
+    <tr data-url="{% url 'vb_chi_tiet' vb.pk %}" data-id="{{ vb.pk }}" tabindex="0" class="ch-row-{{ vb.chieu }}" style="--i: {{ forloop.counter0 }}">
+      <td><span class="code">{{ vb.ten_ngan }}</span>
+        {% if vb.file %}
+          <button type="button" class="doc-chip"
+            data-preview-url="{% url 'vb_xem' vb.pk %}"
+            data-download-url="{% url 'vb_tai' vb.pk %}?dl=1"
+            data-preview-title="{{ vb.ten_ngan }} – {{ vb.trich_yeu|truncatechars:80 }}"
+            data-preview-badge="{{ vb.get_chieu_display }}"
+            data-preview-type="{{ vb.loai_xem_truoc }}"
+            title="Xem trước tệp">Xem tệp</button>
+        {% endif %}
+      </td>
+      <td>{{ vb.ngay_ban_hanh|date:"d/m/Y"|default:"—" }}</td>
+      <td class="hide-sm">{{ vb.get_loai_display }}</td>
+      <td>{{ vb.trich_yeu|truncatechars:140 }}</td>
+      <td class="hide-sm small">{{ vb.co_quan_ban_hanh|default:"—" }}</td>
+      <td><span class="badge ch-{{ vb.chieu }}">{{ vb.get_chieu_display }}</span></td>
+    </tr>
+  {% empty %}<tr class="empty"><td colspan="6">Chưa có văn bản.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% include "core/_phan_trang.html" %}
+{% endblock %}
+{% block drawer %}{% url 'vb_chi_tiet' 0 as url_template %}{% include "core/_drawer.html" with url_template=url_template %}{% endblock %}

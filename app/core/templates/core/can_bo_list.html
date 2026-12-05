@@ -1,0 +1,36 @@
+{% extends "core/base.html" %}
+{% block title %}Danh bạ cán bộ{% endblock %}
+{% block page_head %}
+<header class="page-head">
+  <div>
+    <div class="kicker">Danh bạ</div>
+    <h1>Cán bộ</h1>
+  </div>
+  <p class="page-lede">Người chủ trì, phối hợp, giao việc và nghiệm thu. Cán bộ không cần có tài khoản đăng nhập.</p>
+</header>
+{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <form method="get" class="search">
+    <input type="search" name="q" value="{{ q }}" placeholder="Tìm họ tên, chức vụ, đơn vị…">
+  </form>
+  <a class="btn primary" href="{% url 'cb_tao' %}">+ Cán bộ</a>
+</div>
+<div class="table-wrap">
+<table class="grid">
+  <thead><tr><th>Họ tên</th><th>Chức vụ</th><th>Đơn vị</th><th class="hide-sm">Điện thoại</th><th class="w-dr">Đang chủ trì</th><th class="w-tt">Tình trạng</th></tr></thead>
+  <tbody>
+  {% for cb in ds %}
+    <tr class="link-row" onclick="location.href='{% url 'cb_sua' cb.pk %}'">
+      <td><a class="person" href="{% url 'cb_sua' cb.pk %}"><span class="avatar sm" aria-hidden="true">{{ cb.ho_ten|slice:":1"|upper }}</span>{{ cb.ho_ten }}</a></td>
+      <td>{{ cb.chuc_vu|default:"—" }}</td>
+      <td>{{ cb.don_vi|default:"—" }}</td>
+      <td class="hide-sm">{{ cb.dien_thoai|default:"—" }}</td>
+      <td>{% if cb.so_chu_tri %}<a href="{% url 'nv_list' %}?loc=dang_mo&q={{ cb.ho_ten|urlencode }}">{{ cb.so_chu_tri }}</a>{% else %}0{% endif %}</td>
+      <td>{% if cb.con_cong_tac %}<span class="badge tt-dang_th">Còn công tác</span>{% else %}<span class="badge">Đã nghỉ</span>{% endif %}</td>
+    </tr>
+  {% empty %}<tr class="empty"><td colspan="6">Chưa có cán bộ nào.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

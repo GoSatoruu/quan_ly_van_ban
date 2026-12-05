@@ -1,0 +1,95 @@
+{% extends "core/base.html" %}
+{% block title %}{% if tao_moi %}Nhiệm vụ mới{% else %}Sửa {{ nv.ma }}{% endif %}{% endblock %}
+{% block main_class %}narrow{% endblock %}
+{% block content %}
+<h1>{% if tao_moi %}Nhiệm vụ mới{% else %}Sửa {{ nv.ma }}{% endif %}</h1>
+<p class="muted small">Có thể lưu khi chưa đủ thông tin (dạng Nháp). Chỉ bắt đầu thực hiện được khi đủ 6 rõ.</p>
+
+{% if tao_moi %}
+<section class="ai-import-card" id="ai-import-card" data-extract-url="{% url 'nv_trich_xuat_ai' %}">
+  <div class="ai-import-head">
+    <strong>Tạo nhanh từ văn bản chỉ đạo (Hermes / LLM)</strong>
+    <span class="badge tt-dang_th">Tự động điền 6 rõ</span>
+  </div>
+  <p class="small muted">Chỉ cần tải lên 1 tệp văn bản chỉ đạo (PDF, DOCX, ảnh…). Hệ thống sẽ tự động lưu Văn bản đầu vào và điền sẵn các trường bên dưới để bạn kiểm tra rồi bấm <b>Lưu</b>.</p>
+  <div class="ai-import-controls">
+    <label class="field">
+      <span>Tệp văn bản chỉ đạo</span>
+      <input type="file" id="ai-doc-file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.txt">
+    </label>
+    <label class="field">
+      <span>Yêu cầu bổ sung cho Hermes/LLM (tuỳ chọn)</span>
+      <input type="text" id="ai-doc-note" placeholder="Ví dụ: giao Phòng Kế hoạch chủ trì, hoàn thành trước 20/12…">
+    </label>
+  </div>
+  <div class="ai-import-actions">
+    <button type="button" class="btn primary" id="ai-extract-btn">Phân tích &amp; Điền tự động</button>
+    <div id="ai-extract-status" class="ai-extract-status small muted" aria-live="polite"></div>
+  </div>
+</section>
+{% endif %}
+
+<form method="post" class="form" id="nv-form">
+  {% csrf_token %}
+  {% if form.non_field_errors %}<div class="error">{{ form.non_field_errors }}</div>{% endif %}
+
+  <fieldset><legend>Rõ việc</legend>
+    {% include "core/_field.html" with f=form.tieu_de %}
+    {% include "core/_field.html" with f=form.noi_dung %}
+    {% include "core/_field.html" with f=form.pham_vi %}
+    {% include "core/_field.html" with f=form.dau_vao %}
+    <p class="small muted">Giữ Ctrl để chọn nhiều. Chưa có văn bản? <a href="{% url 'vb_tao' %}" target="_blank">Thêm văn bản</a> rồi tải lại trang.</p>
+    {% include "core/_field.html" with f=form.nguon_giao_viec %}
+  </fieldset>
+
+  <fieldset><legend>Rõ người · Rõ trách nhiệm</legend>
+    <div class="grid2">
+      {% include "core/_field.html" with f=form.chu_tri %}
+      {% include "core/_field.html" with f=form.don_vi %}
+    </div>
+    {% include "core/_field.html" with f=form.phoi_hop %}
+    <p class="small muted">Chưa có trong danh sách? <a href="{% url 'cb_tao' %}" target="_blank">Thêm cán bộ</a> rồi tải lại trang (dữ liệu đã nhập sẽ mất nếu chưa lưu — nên lưu Nháp trước).</p>
+    {% if form.ly_do_thay_doi %}{% include "core/_field.html" with f=form.ly_do_thay_doi %}{% endif %}
+  </fieldset>
+
+  <fieldset><legend>Rõ thời gian</legend>
+    <div class="grid2">
+      {% include "core/_field.html" with f=form.han_hoan_thanh %}
+      {% include "core/_field.html" with f=form.uu_tien %}
+    </div>
+    <p class="small muted">Mốc tiến độ thêm trong màn hình chi tiết.</p>
+  </fieldset>
+
+  <fieldset><legend>Rõ thẩm quyền</legend>
+    <div class="grid2">
+      {% include "core/_field.html" with f=form.nguoi_giao %}
+      {% include "core/_field.html" with f=form.nguoi_duyet %}
+    </div>
+    {% include "core/_field.html" with f=form.quyen_quyet_dinh %}
+  </fieldset>
+
+  <fieldset><legend>Rõ sản phẩm — văn bản đầu ra yêu cầu</legend>
+    {{ formset.management_form }}
+    {% if formset.non_form_errors %}<div class="error">{{ formset.non_form_errors }}</div>{% endif %}
+    <table class="formset">
+      <thead><tr><th>Loại</th><th>Sản phẩm yêu cầu</th><th>Tiêu chí đạt</th><th>Xoá</th></tr></thead>
+      <tbody>
+      {% for f in formset %}
+        <tr>
+          <td>{{ f.id }}{{ f.loai_van_ban }}</td>
+          <td>{{ f.mo_ta }}{% for e in f.mo_ta.errors %}<div class="error small">{{ e }}</div>{% endfor %}</td>
+          <td>{{ f.tieu_chi }}</td>
+          <td>{% if f.instance.pk %}{{ f.DELETE }}{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="small muted">Cần thêm dòng? Lưu rồi sửa lại, hoặc thêm trong màn hình chi tiết.</p>
+  </fieldset>
+
+  <div class="form-actions">
+    <button class="btn primary">Lưu</button>
+    <a class="btn" href="{% if nv.pk %}{% url 'nv_list' %}?open={{ nv.pk }}{% else %}{% url 'nv_list' %}{% endif %}">Huỷ</a>
+  </div>
+</form>
+{% endblock %}

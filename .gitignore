@@ -1,0 +1,17 @@
+# Bí mật & dữ liệu — KHÔNG đưa lên git
+.env
+data/
+*.sqlite3
+*.sqlite3-*
+
+# Sinh ra khi chạy
+app/staticfiles/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Cấu hình máy cá nhân
+.claude/
+.vscode/
+.idea/
