@@ -143,10 +143,11 @@ def nhiem_vu_chi_tiet(request, pk):
         "q_moc": nv.dang_mo,
         "q_dau_ra": sua_dau_ra,
         "q_nop": sua_dau_ra,
-        "q_danh_gia": tt == TT.CHO_DUYET,
+        "q_danh_gia": tt in (TT.DANG_THUC_HIEN, TT.CHO_DUYET),
         "q_bat_dau": tt == TT.NHAP,
         "q_gui_duyet": tt == TT.DANG_THUC_HIEN,
-        "q_nghiem_thu": tt == TT.CHO_DUYET,
+        "q_nghiem_thu": tt in (TT.DANG_THUC_HIEN, TT.CHO_DUYET),
+        "q_tra_lai": tt == TT.CHO_DUYET,
         "q_tam_dung": tt in (TT.NHAP, TT.DANG_THUC_HIEN),
         "q_tiep_tuc": tt == TT.TAM_DUNG,
         "q_huy": nv.dang_mo,
@@ -343,7 +344,7 @@ def _xu_ly(request, nv, hd):
         return "Đã chuyển sang Chờ duyệt."
 
     if hd == "danh_gia_dau_ra":
-        _yeu_cau(tt == TT.CHO_DUYET, "Chỉ đánh giá đầu ra khi nhiệm vụ đang Chờ duyệt.")
+        _yeu_cau(tt in (TT.DANG_THUC_HIEN, TT.CHO_DUYET), "Chỉ đánh giá đầu ra khi nhiệm vụ đang Thực hiện hoặc Chờ duyệt.")
         dr = _lay(nv.dau_ra, P.get("dau_ra_id"))
         ket_qua = P.get("ket_qua")
         _yeu_cau(ket_qua in (DR.DAT, DR.TRA_LAI), "Kết quả không hợp lệ.")
@@ -355,13 +356,13 @@ def _xu_ly(request, nv, hd):
         return "Đã ghi đánh giá."
 
     if hd == "hoan_thanh":
-        _yeu_cau(tt == TT.CHO_DUYET)
+        _yeu_cau(tt in (TT.DANG_THUC_HIEN, TT.CHO_DUYET))
         chua = [d.mo_ta for d in nv.dau_ra.all() if d.trang_thai != DR.DAT]
         _yeu_cau(not chua, "Còn đầu ra chưa được đánh giá Đạt: " + "; ".join(chua))
-        _doi_trang_thai(
-            nv, u, TT.HOAN_THANH, "Nghiệm thu hoàn thành",
-            f"Người duyệt: {nv.nguoi_duyet}. {P.get('noi_dung', '').strip()}".strip(),
-        )
+        ghi_chu = f"Người duyệt: {nv.nguoi_duyet}. {P.get('noi_dung', '').strip()}".strip()
+        if tt == TT.DANG_THUC_HIEN:
+            ghi_chu = "[Nghiệm thu trực tiếp, không qua gửi duyệt] " + ghi_chu
+        _doi_trang_thai(nv, u, TT.HOAN_THANH, "Nghiệm thu hoàn thành", ghi_chu)
         return "Nhiệm vụ đã hoàn thành."
 
     if hd == "tra_lai":

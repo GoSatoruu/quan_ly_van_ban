@@ -32,6 +32,8 @@
   {% if q_nghiem_thu %}
   <form method="post" action="{{ act }}">{% csrf_token %}<input type="hidden" name="next">
     <button class="btn primary" name="hanh_dong" value="hoan_thanh" data-confirm="Nghiệm thu, đóng nhiệm vụ?">Nghiệm thu hoàn thành</button></form>
+  {% endif %}
+  {% if q_tra_lai %}
   <button class="btn" data-toggle="#f-tra-lai">Trả lại…</button>
   {% endif %}
   {% if q_tiep_tuc %}
