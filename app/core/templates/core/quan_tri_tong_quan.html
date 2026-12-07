@@ -1,0 +1,114 @@
+{% extends "core/quan_tri_base.html" %}
+{% load qlvb %}
+{% block qt_title %}Tổng quan{% endblock %}
+{% block qt_content %}
+<section class="ledger qt-ledger" aria-label="Số liệu hệ thống">
+  <a href="{% url 'nv_list' %}?loc=dang_mo" class="ledger-card">
+    <span class="lc-num">{{ thong_ke.nv_mo }}</span>
+    <span class="lc-label">Nhiệm vụ đang mở</span>
+  </a>
+  <a href="{% url 'nv_list' %}?loc=qua_han" class="ledger-card lc-qua_han">
+    <span class="lc-num">{{ thong_ke.nv_qua_han }}</span>
+    <span class="lc-label">Nhiệm vụ quá hạn</span>
+  </a>
+  <a href="{% url 'nv_list' %}?loc=tat_ca" class="ledger-card">
+    <span class="lc-num">{{ thong_ke.nv_tong }}</span>
+    <span class="lc-label">Tổng nhiệm vụ</span>
+  </a>
+  <a href="{% url 'vb_list' %}" class="ledger-card lc-cho_duyet">
+    <span class="lc-num">{{ thong_ke.vb_tong }}</span>
+    <span class="lc-label">Văn bản lưu trữ</span>
+  </a>
+  <a href="{% url 'cb_list' %}" class="ledger-card">
+    <span class="lc-num">{{ thong_ke.cb_cong_tac }}</span>
+    <span class="lc-label">Cán bộ công tác</span>
+  </a>
+  <a href="{% url 'qt_nguoi_dung' %}" class="ledger-card">
+    <span class="lc-num">{{ thong_ke.user_hoat_dong }}/{{ thong_ke.user_tong }}</span>
+    <span class="lc-label">Tài khoản hoạt động</span>
+  </a>
+</section>
+
+<div class="qt-grid">
+  <section class="card qt-panel">
+    <div class="qt-panel-head">
+      <div>
+        <div class="kicker">Trí tuệ nhân tạo</div>
+        <h2>Trạng thái LLM Harness</h2>
+      </div>
+      <a class="btn primary" href="{% url 'qt_llm' %}">Cấu hình AI / LLM</a>
+    </div>
+    <dl class="kv">
+      <dt>Bộ đang chạy</dt><dd><b>{{ llm_cfg.active_label }}</b></dd>
+      <dt>Nguồn cấu hình</dt>
+      <dd>
+        {% if llm_cfg.source == 'db' %}
+          <span class="badge tt-hoan_thanh">Nhúng trực tiếp trên web</span>
+        {% else %}
+          <span class="badge">Biến môi trường (.env) / Mặc định</span>
+        {% endif %}
+      </dd>
+      <dt>Chế độ</dt><dd><span class="code">{{ llm_cfg.mode }}</span></dd>
+      <dt>Model</dt><dd><span class="mono">{{ llm_cfg.model|default:"—" }}</span></dd>
+      <dt>Khoá API</dt>
+      <dd>
+        {% if cfg_obj.kich_hoat and cfg_obj.co_api_key %}
+          <span class="ok">Đã lưu &amp; mã hoá ({{ cfg_obj.api_key_che }})</span>
+        {% elif llm_cfg.api_key %}
+          <span class="ok">Đang dùng khoá từ .env</span>
+        {% else %}
+          <span class="muted">Chưa cấu hình khoá</span>
+        {% endif %}
+      </dd>
+    </dl>
+    <p class="small muted">Nhúng trực tiếp API (Gemini, OpenAI, Claude, OpenRouter, DeepSeek, Groq hoặc Ollama) giúp phân tích văn bản không phụ thuộc Hermes Agent trên máy chủ.</p>
+  </section>
+
+  <section class="card qt-panel">
+    <div class="qt-panel-head">
+      <div>
+        <div class="kicker">An toàn dữ liệu</div>
+        <h2>Lưu trữ &amp; Sao lưu</h2>
+      </div>
+      <form method="post" action="{% url 'qt_sao_luu' %}">
+        {% csrf_token %}
+        <button class="btn" data-confirm="Tạo bản sao lưu CSDL và tệp đính kèm ngay bây giờ?">Sao lưu ngay</button>
+      </form>
+    </div>
+    <dl class="kv">
+      <dt>CSDL SQLite</dt><dd><span class="mono">{{ luu_tru.db_size }}</span> <span class="small muted">· {{ luu_tru.db_path }}</span></dd>
+      <dt>Tệp văn bản</dt><dd><b>{{ luu_tru.so_tep }}</b> tệp (<span class="mono">{{ luu_tru.files_size }}</span>)</dd>
+      <dt>Bản sao lưu CSDL</dt><dd><b>{{ luu_tru.so_ban_sao_luu }}</b> bản · Gần nhất: <span class="mono">{{ luu_tru.sao_luu_moi_nhat }}</span></dd>
+      <dt>Thư mục sao lưu</dt><dd class="small muted mono">{{ luu_tru.backup_dir }}</dd>
+    </dl>
+  </section>
+</div>
+
+<section class="card qt-panel qt-mt">
+  <div class="qt-panel-head">
+    <div>
+      <div class="kicker">Theo dõi</div>
+      <h2>Hoạt động gần đây</h2>
+    </div>
+    <a class="btn" href="{% url 'qt_nhat_ky' %}">Xem toàn bộ nhật ký</a>
+  </div>
+  <div class="table-wrap qt-table-flat">
+    <table class="grid">
+      <thead><tr><th>Thời gian</th><th>Người thao tác</th><th>Nhiệm vụ</th><th>Hành động</th><th>Chi tiết</th></tr></thead>
+      <tbody>
+        {% for k in nhat_ky_gan_day %}
+        <tr>
+          <td class="mono small">{{ k.thoi_gian|date:"H:i d/m/Y" }}</td>
+          <td>{{ k.nguoi|ten|default:"Hệ thống" }}</td>
+          <td><a href="{% url 'nv_list' %}?loc=tat_ca&open={{ k.nhiem_vu.pk }}"><span class="code">{{ k.nhiem_vu.ma }}</span> {{ k.nhiem_vu.tieu_de|truncatechars:45 }}</a></td>
+          <td><b>{{ k.hanh_dong }}</b></td>
+          <td class="small muted">{{ k.noi_dung|truncatechars:90|default:"—" }}</td>
+        </tr>
+        {% empty %}
+        <tr class="empty"><td colspan="5">Chưa có nhật ký hoạt động nào.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

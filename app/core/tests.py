@@ -14,7 +14,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import CanBo, DauRaYeuCau, NhiemVu, VanBan
+from .ai_extract import _extract_json_from_text, _kiem_tra_url_an_toan, _tim_can_bo_theo_ten
+from .models import CanBo, CauHinhLLM, DauRaYeuCau, MocTienDo, NhiemVu, VanBan, che_khoa, giai_ma_khoa, ma_hoa_khoa
 
 User = get_user_model()
 TT = NhiemVu.TrangThai
@@ -413,3 +414,322 @@ class AnToanTests(TestCase):
             self.assertIn(self.client.post(url, {"hanh_dong": hd, k: "abc"}).status_code, (302, 404))
         r = self.client.post(url, {"hanh_dong": "them_moc", "ten": "M", "han": "2026-12-31"})
         self.assertEqual(self.nv.moc.get().han.isoformat(), "2026-12-31")
+
+
+@override_settings(MEDIA_ROOT=THU_MUC_TEP)
+class HarnessLLMNangCaoTests(TestCase):
+    def setUp(self):
+        self.mk = "mat-khau-thu-nghiem"
+        self.ld = User.objects.create_user("lanhdao", password=self.mk)
+        self.client.login(username="lanhdao", password=self.mk)
+        self.cb_an = CanBo.objects.create(ho_ten="Nguyễn Thị An", chuc_vu="Chuyên viên", don_vi="Phòng Tổng hợp")
+        self.cb_binh = CanBo.objects.create(ho_ten="Lê Văn Bình", chuc_vu="Trưởng phòng", don_vi="Phòng Kế hoạch")
+
+    def test_ma_hoa_va_che_khoa_api(self):
+        raw = "sk-test-secret-key-9876"
+        token = ma_hoa_khoa(raw)
+        self.assertTrue(token.startswith("enc1:"))
+        self.assertNotIn(raw, token)
+        self.assertEqual(giai_ma_khoa(token), raw)
+        self.assertEqual(giai_ma_khoa("tampered"), "")
+        self.assertEqual(che_khoa(raw), "••••••••9876")
+
+    def test_bo_tach_json_va_khop_can_bo_khong_dau(self):
+        raw_think = '<think>Suy nghĩ nội bộ...</think>```json\n{"van_ban": {"so_ky_hieu": "10/CV"}, "nhiem_vu": {"tieu_de": "Test",},}\n```'
+        parsed = _extract_json_from_text(raw_think)
+        self.assertEqual(parsed["van_ban"]["so_ky_hieu"], "10/CV")
+
+        ds = [self.cb_an, self.cb_binh]
+        self.assertEqual(_tim_can_bo_theo_ten("Đ/c Nguyen Thi An", ds), self.cb_an)
+        self.assertEqual(_tim_can_bo_theo_ten("Trưởng phòng Phòng Kế hoạch", ds), self.cb_binh)
+
+        ok_http, _ = _kiem_tra_url_an_toan("https://api.openai.com/v1/chat/completions")
+        self.assertTrue(ok_http)
+        ok_file, _ = _kiem_tra_url_an_toan("file:///etc/passwd")
+        self.assertFalse(ok_file)
+
+    def test_goi_gemini_truc_tiep_kem_pdf_scan(self):
+        cfg = CauHinhLLM.lay()
+        cfg.kich_hoat = True
+        cfg.che_do = CauHinhLLM.CheDo.API
+        cfg.nha_cung_cap = CauHinhLLM.NhaCungCap.GEMINI
+        cfg.model = "gemini-2.5-flash"
+        cfg.dat_api_key("AIza-fake-gemini-key")
+        cfg.save()
+
+        fake_json = {
+            "van_ban": {"so_ky_hieu": "88/UBND", "loai": "CV", "co_quan_ban_hanh": "UBND Tỉnh", "trich_yeu": "Số hoá hồ sơ"},
+            "nhiem_vu": {
+                "tieu_de": "Tổ chức số hoá hồ sơ hành chính",
+                "noi_dung": "Rà soát và số hoá toàn bộ hồ sơ.",
+                "chu_tri_ten": "Nguyen Thi An",
+                "phoi_hop_ten": ["Le Van Binh"],
+                "han_hoan_thanh": "2026-12-28",
+                "uu_tien": 3,
+                "dau_ra": [{"loai_van_ban": "BC", "mo_ta": "Báo cáo tiến độ số hoá", "tieu_chi": "Đủ số liệu"}],
+            },
+            "moc_tien_do": [{"ten": "Hoàn thành thống kê danh mục", "han": "2026-12-18"}],
+            "phan_tich": {"tom_tat": "Triển khai số hoá trong tháng 12.", "luu_y": "Bổ sung người duyệt."},
+        }
+        fake_resp = MagicMock()
+        fake_resp.read.return_value = json.dumps(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "internal reasoning", "thought": True},
+                                {"text": json.dumps(fake_json)},
+                            ]
+                        }
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        fake_resp.__enter__.return_value = fake_resp
+
+        captured = {}
+
+        def fake_urlopen(req, timeout=60):
+            captured["url"] = req.full_url
+            captured["headers"] = dict(req.header_items())
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return fake_resp
+
+        with patch("core.ai_extract.urllib.request.urlopen", side_effect=fake_urlopen):
+            r = self.client.post(
+                reverse("nv_trich_xuat_ai"),
+                {"file": SimpleUploadedFile("scan.pdf", b"%PDF-1.4\n%%EOF", content_type="application/pdf")},
+            )
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertIn("Google Gemini API", data["engine"])
+        self.assertEqual(data["nhiem_vu"]["chu_tri_id"], self.cb_an.pk)
+        self.assertEqual(data["nhiem_vu"]["phoi_hop_ids"], [self.cb_binh.pk])
+        self.assertEqual(len(data["moc_tien_do"]), 1)
+        self.assertEqual(captured["headers"].get("X-goog-api-key"), "AIza-fake-gemini-key")
+        user_parts = captured["body"]["contents"][0]["parts"]
+        self.assertTrue(any("inline_data" in p and p["inline_data"]["mime_type"] == "application/pdf" for p in user_parts))
+
+        # Gọi lại với cap_nhat_vb_id không tạo thêm bản ghi VanBan trùng
+        vb_id = data["van_ban"]["id"]
+        count_before = VanBan.objects.count()
+        with patch("core.ai_extract.urllib.request.urlopen", side_effect=fake_urlopen):
+            r2 = self.client.post(
+                reverse("nv_trich_xuat_ai"),
+                {"file": SimpleUploadedFile("scan2.pdf", b"%PDF-1.4\n%%EOF"), "cap_nhat_vb_id": str(vb_id)},
+            )
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(VanBan.objects.count(), count_before)
+        self.assertEqual(r2.json()["van_ban"]["id"], vb_id)
+
+    def test_goi_anthropic_va_nguon_van_ban_co_san_hoac_dan_tho(self):
+        cfg = CauHinhLLM.lay()
+        cfg.kich_hoat = True
+        cfg.che_do = CauHinhLLM.CheDo.API
+        cfg.nha_cung_cap = CauHinhLLM.NhaCungCap.ANTHROPIC
+        cfg.model = "claude-sonnet-4-20250514"
+        cfg.dat_api_key("sk-ant-fake-key")
+        cfg.save()
+
+        fake_resp = MagicMock()
+        fake_resp.read.return_value = json.dumps(
+            {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "van_ban": {"so_ky_hieu": "12/TB", "loai": "TB", "trich_yeu": "Kết luận họp giao ban"},
+                                "nhiem_vu": {"tieu_de": "Thực hiện kết luận giao ban", "noi_dung": "Báo cáo trước 22/12"},
+                            }
+                        ),
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        fake_resp.__enter__.return_value = fake_resp
+
+        with patch("core.ai_extract.urllib.request.urlopen", return_value=fake_resp):
+            r_text = self.client.post(
+                reverse("nv_trich_xuat_ai"),
+                {"van_ban_tho": "Kết luận họp giao ban ngày 05/12/2026: Giao Phòng Tổng hợp báo cáo."},
+            )
+        self.assertEqual(r_text.status_code, 200)
+        self.assertIsNone(r_text.json()["van_ban"])
+        self.assertEqual(r_text.json()["nhiem_vu"]["nguon_giao_viec"], "Chỉ đạo nhập trực tiếp")
+
+        vb = VanBan.objects.create(so_ky_hieu="77/CV", trich_yeu="Công văn có sẵn")
+        with patch("core.ai_extract.urllib.request.urlopen", return_value=fake_resp):
+            r_existing = self.client.post(reverse("nv_trich_xuat_ai"), {"van_ban_id": str(vb.pk)})
+        self.assertEqual(r_existing.status_code, 200)
+        self.assertEqual(r_existing.json()["van_ban"]["id"], vb.pk)
+
+    def test_docx_bang_va_tao_moc_tien_do_va_vb_trich_xuat(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "word/header1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:p><w:r><w:t>UBND THÀNH PHỐ</w:t></w:r></w:p></w:hdr>",
+            )
+            zf.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Số: 45/UBND-TH</w:t></w:r></w:p></w:tc>"
+                "<w:tc><w:p><w:r><w:t>ngày 04 tháng 12 năm 2026</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+                "<w:p><w:r><w:t>V/v Tổng kết công tác năm</w:t></w:r></w:p></w:body></w:document>",
+            )
+        r_vb = self.client.post(
+            reverse("vb_trich_xuat_ai"),
+            {"file": SimpleUploadedFile("tong-ket.docx", buf.getvalue())},
+        )
+        self.assertEqual(r_vb.status_code, 200)
+        self.assertEqual(r_vb.json()["van_ban"]["so_ky_hieu"], "45/UBND-TH")
+        self.assertEqual(r_vb.json()["van_ban"]["ngay_ban_hanh"], "2026-12-04")
+
+        r_nv = self.client.post(
+            reverse("nv_tao"),
+            {
+                "tieu_de": "Nhiệm vụ có mốc AI",
+                "dau_ra-TOTAL_FORMS": 1,
+                "dau_ra-INITIAL_FORMS": 0,
+                "moc_json": json.dumps([{"ten": "Mốc 1", "han": "2026-12-20"}, {"ten": "Mốc 2", "han": ""}]),
+            },
+        )
+        self.assertEqual(r_nv.status_code, 302)
+        nv = NhiemVu.objects.get(tieu_de="Nhiệm vụ có mốc AI")
+        self.assertEqual(nv.moc.count(), 2)
+
+
+@override_settings(
+    MEDIA_ROOT=THU_MUC_TEP,
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+)
+class QuanTriTichHopTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.mk = "mat-khau-thu-nghiem-123"
+        self.staff = User.objects.create_user("quantri", password=self.mk, is_staff=True, is_superuser=True)
+        self.user = User.objects.create_user("lanhdao", password=self.mk, is_staff=False)
+
+    def test_phan_quyen_va_khung_man_hinh_chung(self):
+        self.client.force_login(self.user)
+        r_403 = self.client.get(reverse("qt_tong_quan"))
+        self.assertEqual(r_403.status_code, 403)
+        self.assertContains(self.client.get(reverse("nv_list")), "Quản trị", status_code=200)
+
+        self.client.force_login(self.staff)
+        r_nav = self.client.get(reverse("nv_list"))
+        self.assertContains(r_nav, f'href="{reverse("qt_tong_quan")}"')
+        self.assertNotContains(r_nav, f'href="{reverse("qt_tong_quan")}" target="_blank"')
+
+        r_qt = self.client.get(reverse("qt_tong_quan"))
+        self.assertEqual(r_qt.status_code, 200)
+        self.assertContains(r_qt, 'id="sidebar"')
+        self.assertContains(r_qt, "Cấu hình AI / LLM")
+
+    def test_cau_hinh_llm_kiem_tra_va_thu_nghiem(self):
+        self.client.force_login(self.staff)
+        r_save = self.client.post(
+            reverse("qt_llm"),
+            {
+                "kich_hoat": "on",
+                "che_do": "api",
+                "nha_cung_cap": "openai",
+                "api_url": "",
+                "api_key_moi": "sk-secret-abc-9999",
+                "model": "gpt-4o-mini",
+                "timeout": 45,
+                "nhiet_do": 0.2,
+                "chi_dan_them": "Ưu tiên Phòng Tổng hợp",
+            },
+            follow=True,
+        )
+        self.assertEqual(r_save.status_code, 200)
+        self.assertNotContains(r_save, "sk-secret-abc-9999")
+        self.assertContains(r_save, "••••••••9999")
+
+        fake_resp = MagicMock()
+        fake_resp.read.return_value = json.dumps({"choices": [{"message": {"content": '{"ok": true}'}}]}).encode("utf-8")
+        fake_resp.__enter__.return_value = fake_resp
+        with patch("core.ai_extract.urllib.request.urlopen", return_value=fake_resp):
+            r_test = self.client.post(
+                reverse("qt_llm_kiem_tra"),
+                {"nha_cung_cap": "openai", "che_do": "api", "model": "gpt-4o-mini"},
+            )
+        self.assertEqual(r_test.status_code, 200)
+        self.assertTrue(r_test.json()["ok"])
+
+        vb_before = VanBan.objects.count()
+        nv_before = NhiemVu.objects.count()
+        r_pg = self.client.post(
+            reverse("qt_llm_thu_nghiem"),
+            {"nha_cung_cap": "gemini", "che_do": "heuristic", "van_ban_tho": "Số 15/CV V/v họp giao ban"},
+        )
+        self.assertEqual(r_pg.status_code, 200)
+        self.assertTrue(r_pg.json()["ok"])
+        self.assertEqual(VanBan.objects.count(), vb_before)
+        self.assertEqual(NhiemVu.objects.count(), nv_before)
+
+        out = io.StringIO()
+        with patch("core.ai_extract.urllib.request.urlopen", return_value=fake_resp):
+            call_command("kiem_tra_hermes", stdout=out)
+        self.assertIn("Thành công".lower(), out.getvalue().lower())
+
+    def test_quan_tri_nguoi_dung_va_go_khoa_dang_nhap(self):
+        # Khoá tạm tài khoản lanhdao vì nhập sai 5 lần
+        for _ in range(5):
+            self.client.post(reverse("login"), {"username": "lanhdao", "password": "sai"}, HTTP_CF_CONNECTING_IP="9.9.9.9")
+        r_locked = self.client.post(reverse("login"), {"username": "lanhdao", "password": self.mk}, HTTP_CF_CONNECTING_IP="9.9.9.9")
+        self.assertContains(r_locked, "quá nhiều lần")
+
+        self.client.force_login(self.staff)
+        # Tạo mới tài khoản
+        r_create = self.client.post(
+            reverse("qt_nguoi_dung"),
+            {
+                "username": "chuyenvien1",
+                "first_name": "Nguyễn",
+                "last_name": "Nam",
+                "email": "nam@example.com",
+                "is_active": "on",
+                "password1": "MatKhauAnToan!2026",
+                "password2": "MatKhauAnToan!2026",
+            },
+        )
+        self.assertEqual(r_create.status_code, 302)
+        self.assertTrue(User.objects.filter(username="chuyenvien1").exists())
+
+        # Không cho tự khoá chính mình
+        self.client.post(
+            reverse("qt_nguoi_dung_hd", args=[self.staff.pk]),
+            {"hanh_dong": "bat_tat_hoat_dong"},
+        )
+        self.staff.refresh_from_db()
+        self.assertTrue(self.staff.is_active)
+
+        # Gỡ tạm khoá cho lanhdao
+        self.client.post(reverse("qt_nguoi_dung_hd", args=[self.user.pk]), {"hanh_dong": "go_khoa"})
+        self.client.logout()
+        r_ok = self.client.post(reverse("login"), {"username": "lanhdao", "password": self.mk}, HTTP_CF_CONNECTING_IP="9.9.9.9")
+        self.assertEqual(r_ok.status_code, 302)
+
+    def test_khoi_phuc_du_lieu_an_va_nhat_ky(self):
+        nv = NhiemVu.objects.create(tieu_de="NV bị ẩn", an=True)
+        vb = VanBan.objects.create(so_ky_hieu="99/CV", trich_yeu="VB bị ẩn", an=True)
+        self.client.force_login(self.staff)
+
+        self.assertContains(self.client.get(reverse("qt_khoi_phuc")), "NV bị ẩn")
+        self.client.post(reverse("qt_khoi_phuc_hd"), {"loai": "nhiem_vu", "pk": str(nv.pk)})
+        self.client.post(reverse("qt_khoi_phuc_hd"), {"loai": "van_ban", "pk": str(vb.pk)})
+        nv.refresh_from_db()
+        vb.refresh_from_db()
+        self.assertFalse(nv.an)
+        self.assertFalse(vb.an)
+        self.assertContains(self.client.get(reverse("qt_nhat_ky")), "Khôi phục nhiệm vụ")
+

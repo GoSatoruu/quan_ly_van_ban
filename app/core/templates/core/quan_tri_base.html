@@ -1,0 +1,28 @@
+{% extends "core/base.html" %}
+{% block title %}{% block qt_title %}Quản trị{% endblock %} — Quản trị{% endblock %}
+{% block page_head %}
+<header class="page-head">
+  <div>
+    <div class="kicker">Hệ thống · Điều hành nội bộ</div>
+    <h1>Quản trị</h1>
+  </div>
+  <div class="qt-head-status">
+    <span class="badge tt-dang_th" title="Bộ phân tích AI đang hoạt động">{{ llm_cfg.active_label }}</span>
+  </div>
+</header>
+{% endblock %}
+{% block content %}
+<nav class="tabs qt-tabs" aria-label="Phân hệ quản trị">
+  <a href="{% url 'qt_tong_quan' %}" class="{% if qt_tab == 'tong_quan' %}active{% endif %}">Tổng quan</a>
+  <a href="{% url 'qt_llm' %}" class="{% if qt_tab == 'llm' %}active{% endif %}">Cấu hình AI / LLM</a>
+  <a href="{% url 'qt_nguoi_dung' %}" class="{% if qt_tab == 'nguoi_dung' %}active{% endif %}">Người dùng</a>
+  <a href="{% url 'qt_khoi_phuc' %}" class="{% if qt_tab == 'khoi_phuc' %}active{% endif %}">
+    Dữ liệu đã ẩn
+    {% if so_an_nv or so_an_vb %}
+      <span class="count">{{ so_an_nv|add:so_an_vb }}</span>
+    {% endif %}
+  </a>
+  <a href="{% url 'qt_nhat_ky' %}" class="{% if qt_tab == 'nhat_ky' %}active{% endif %}">Nhật ký hệ thống</a>
+</nav>
+{% block qt_content %}{% endblock %}
+{% endblock %}

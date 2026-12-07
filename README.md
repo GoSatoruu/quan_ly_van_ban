@@ -96,9 +96,14 @@ docker compose exec -T app python manage.py sao_luu            # sao lưu ngay
 curl http://127.0.0.1:8000/healthz                             # kiểm tra nội bộ
 ```
 
-### Dùng Hermes Agent đang chạy sẵn trên server
+### Nhúng trực tiếp API LLM hoặc dùng Hermes Agent
 
-Nút "Phân tích & Điền tự động" gọi Hermes qua HTTP, theo kiểu API OpenAI (`/v1/chat/completions`). Ứng dụng chạy trong Docker nên **không gọi được lệnh `hermes` trên server**. Chỉ cách gọi HTTP dùng được.
+1. **Cách khuyến nghị (nhúng trực tiếp trên web, không cần cài thêm dịch vụ trên server):**
+   Đăng nhập bằng tài khoản quản trị → mở **Quản trị → Cấu hình AI / LLM** (ngay trong màn hình chính), chọn nhà cung cấp (Google Gemini, OpenAI, Anthropic Claude, OpenRouter, DeepSeek, Groq hoặc endpoint OpenAI-compatible/Ollama), nhập API key (được mã hoá bằng `SECRET_KEY` trong CSDL), bấm **Kiểm tra kết nối API** rồi bật **Kích hoạt cấu hình API trực tiếp trên web**.
+   - Với **Google Gemini** và **Anthropic Claude**, hệ thống gửi kèm trực tiếp tệp PDF scan hoặc ảnh văn bản để đọc mà không cần OCR riêng.
+
+2. **Tuỳ chọn dùng Hermes Agent đang chạy sẵn trên server:**
+   Khi chưa bật cấu hình trực tiếp trên web, nút "Phân tích & Điền tự động" đọc cấu hình `HERMES_*` trong `.env` và gọi Hermes qua HTTP (`/v1/chat/completions`). Ứng dụng chạy trong Docker nên **không gọi được lệnh `hermes` trên server**. Chỉ cách gọi HTTP dùng được.
 
 1. Bật API HTTP của Hermes, kiểu tương thích OpenAI. Cấu hình bật API và cổng mặc định tuỳ phiên bản Hermes, xem tài liệu của Hermes. Thử ngay trên server:
    ```bash

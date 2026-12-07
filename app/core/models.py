@@ -1,4 +1,8 @@
+import base64
+import hashlib
+import hmac
 import os
+import secrets
 import uuid
 
 from django.conf import settings
@@ -317,3 +321,127 @@ class NhatKy(models.Model):
     @classmethod
     def ghi(cls, nhiem_vu, nguoi, hanh_dong, noi_dung=""):
         return cls.objects.create(nhiem_vu=nhiem_vu, nguoi=nguoi, hanh_dong=hanh_dong, noi_dung=noi_dung)
+
+
+# ---------------------------------------------------------------- Cấu hình AI / LLM
+_ENC_PREFIX = "enc1:"
+
+
+def ma_hoa_khoa(plaintext):
+    """Mã hoá có xác thực (PBKDF2 + stream XOR + HMAC-SHA256) bằng stdlib."""
+    raw = (plaintext or "").strip()
+    if not raw:
+        return ""
+    pt = raw.encode("utf-8")
+    nonce = secrets.token_bytes(16)
+    secret = (settings.SECRET_KEY or "dev").encode("utf-8")
+    dk = hashlib.pbkdf2_hmac("sha256", secret, nonce, 10000, len(pt) + 32)
+    enc_key, mac_key = dk[: len(pt)], dk[len(pt) :]
+    ct = bytes(a ^ b for a, b in zip(pt, enc_key))
+    tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+    return _ENC_PREFIX + base64.urlsafe_b64encode(nonce + tag + ct).decode("ascii")
+
+
+def giai_ma_khoa(token):
+    """Giải mã khoá API đã lưu; trả chuỗi rỗng nếu hỏng hoặc sai SECRET_KEY."""
+    if not token or not isinstance(token, str) or not token.startswith(_ENC_PREFIX):
+        return ""
+    try:
+        blob = base64.urlsafe_b64decode(token[len(_ENC_PREFIX) :].encode("ascii"))
+    except Exception:
+        return ""
+    if len(blob) < 48:
+        return ""
+    nonce, tag, ct = blob[:16], blob[16:48], blob[48:]
+    secret = (settings.SECRET_KEY or "dev").encode("utf-8")
+    dk = hashlib.pbkdf2_hmac("sha256", secret, nonce, 10000, len(ct) + 32)
+    enc_key, mac_key = dk[: len(ct)], dk[len(ct) :]
+    expected = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, expected):
+        return ""
+    try:
+        return bytes(a ^ b for a, b in zip(ct, enc_key)).decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+
+
+def che_khoa(plaintext):
+    raw = (plaintext or "").strip()
+    if not raw:
+        return ""
+    if len(raw) <= 8:
+        return "••••••••"
+    return f"••••••••{raw[-4:]}"
+
+
+class CauHinhLLM(models.Model):
+    """Cấu hình API LLM nhúng trực tiếp trong hệ thống (bản ghi đơn pk=1)."""
+
+    class CheDo(models.TextChoices):
+        AUTO = "auto", "Tự động (API trực tiếp → Hermes → Cục bộ)"
+        API = "api", "Chỉ dùng API LLM nhúng trực tiếp"
+        HERMES = "hermes", "Dùng Hermes Agent (.env)"
+        HEURISTIC = "heuristic", "Chỉ phân tích quy tắc cục bộ"
+
+    class NhaCungCap(models.TextChoices):
+        GEMINI = "gemini", "Google Gemini API"
+        OPENAI = "openai", "OpenAI API"
+        ANTHROPIC = "anthropic", "Anthropic Claude API"
+        OPENROUTER = "openrouter", "OpenRouter"
+        DEEPSEEK = "deepseek", "DeepSeek API"
+        GROQ = "groq", "Groq Cloud"
+        CUSTOM = "custom", "Tuỳ chỉnh (OpenAI-compatible / Ollama / vLLM)"
+
+    kich_hoat = models.BooleanField("Bật cấu hình trực tiếp trên web", default=False)
+    che_do = models.CharField("Chế độ chạy", max_length=20, choices=CheDo.choices, default=CheDo.AUTO)
+    nha_cung_cap = models.CharField(
+        "Nhà cung cấp", max_length=30, choices=NhaCungCap.choices, default=NhaCungCap.GEMINI
+    )
+    api_url = models.CharField(
+        "Địa chỉ API (Endpoint)",
+        max_length=500,
+        blank=True,
+        help_text="Để trống để dùng URL mặc định của nhà cung cấp; bắt buộc khi chọn Tuỳ chỉnh.",
+    )
+    api_key_ma_hoa = models.TextField("Khoá API (đã mã hoá)", blank=True, editable=False)
+    model = models.CharField("Tên model", max_length=150, blank=True, default="gemini-2.5-flash")
+    timeout = models.PositiveSmallIntegerField("Thời gian chờ (giây)", default=60)
+    nhiet_do = models.FloatField("Temperature (0.0 – 1.0)", default=0.1)
+    chi_dan_them = models.TextField(
+        "Chỉ dẫn nghiệp vụ bổ sung cho cơ quan",
+        blank=True,
+        help_text="Ví dụ: quy ước viết tắt phòng ban, định dạng số ký hiệu hoặc tiêu chí đầu ra riêng.",
+    )
+    nguoi_cap_nhat = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    cap_nhat_luc = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Cấu hình AI / LLM"
+        verbose_name_plural = "Cấu hình AI / LLM"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def lay(cls):
+        return cls.objects.filter(pk=1).first() or cls(pk=1)
+
+    def dat_api_key(self, raw):
+        self.api_key_ma_hoa = ma_hoa_khoa(raw)
+
+    def lay_api_key(self):
+        return giai_ma_khoa(self.api_key_ma_hoa)
+
+    @property
+    def co_api_key(self):
+        return bool(self.lay_api_key())
+
+    @property
+    def api_key_che(self):
+        return che_khoa(self.lay_api_key())
+
+    def __str__(self):
+        return f"{self.get_nha_cung_cap_display()} ({self.model or 'mặc định'})"

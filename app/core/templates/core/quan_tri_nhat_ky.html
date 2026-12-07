@@ -1,0 +1,40 @@
+{% extends "core/quan_tri_base.html" %}
+{% load qlvb %}
+{% block qt_title %}Nhật ký hệ thống{% endblock %}
+{% block qt_content %}
+<div class="toolbar">
+  <form method="get" class="search">
+    <input type="search" name="q" value="{{ q }}" placeholder="Tìm mã nhiệm vụ, hành động, nội dung…">
+    <input type="hidden" name="nguoi" value="{{ nguoi_id }}">
+  </form>
+  <form method="get" class="filter">
+    <input type="hidden" name="q" value="{{ q }}">
+    <select name="nguoi" onchange="this.form.submit()">
+      <option value="">Tất cả người thao tác</option>
+      {% for u in ds_nguoi %}
+        <option value="{{ u.pk }}" {% if nguoi_id == u.pk|stringformat:"s" %}selected{% endif %}>{{ u.get_full_name|default:u.username }}</option>
+      {% endfor %}
+    </select>
+  </form>
+</div>
+
+<div class="table-wrap">
+  <table class="grid">
+    <thead><tr><th>Thời gian</th><th>Người thao tác</th><th>Nhiệm vụ</th><th>Hành động</th><th>Chi tiết</th></tr></thead>
+    <tbody>
+      {% for k in trang %}
+      <tr>
+        <td class="mono small">{{ k.thoi_gian|date:"H:i:s d/m/Y" }}</td>
+        <td>{{ k.nguoi|ten|default:"Hệ thống" }}</td>
+        <td><a href="{% url 'nv_list' %}?loc=tat_ca&open={{ k.nhiem_vu.pk }}"><span class="code">{{ k.nhiem_vu.ma }}</span> {{ k.nhiem_vu.tieu_de|truncatechars:60 }}</a></td>
+        <td><b>{{ k.hanh_dong }}</b></td>
+        <td class="small">{{ k.noi_dung|default:"—" }}</td>
+      </tr>
+      {% empty %}
+      <tr class="empty"><td colspan="5">Chưa có nhật ký nào khớp bộ lọc.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% include "core/_phan_trang.html" %}
+{% endblock %}

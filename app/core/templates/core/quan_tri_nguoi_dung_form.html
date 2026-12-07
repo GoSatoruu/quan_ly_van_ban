@@ -1,0 +1,36 @@
+{% extends "core/quan_tri_base.html" %}
+{% block qt_title %}{% if target %}Tài khoản {{ target.username }}{% else %}Tạo tài khoản{% endif %}{% endblock %}
+{% block qt_content %}
+{% if target %}
+  <div class="card qt-panel">
+    {% include "core/_quan_tri_nguoi_dung_chi_tiet.html" %}
+    <div class="form-actions">
+      <a class="btn" href="{% url 'qt_nguoi_dung' %}">Quay lại danh sách</a>
+    </div>
+  </div>
+{% else %}
+  <div class="card qt-panel">
+    <h2>Tạo tài khoản mới</h2>
+    <form method="post" class="form qt-form-compact">
+      {% csrf_token %}
+      {% if form.non_field_errors %}<div class="error">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="grid2">
+        {% include "core/_field.html" with f=form.username %}
+        {% include "core/_field.html" with f=form.email %}
+        {% include "core/_field.html" with f=form.first_name %}
+        {% include "core/_field.html" with f=form.last_name %}
+        {% include "core/_field.html" with f=form.password1 %}
+        {% include "core/_field.html" with f=form.password2 %}
+      </div>
+      <div class="qt-checks-row">
+        <label class="check-label">{{ form.is_active }} Đang hoạt động</label>
+        <label class="check-label">{{ form.is_staff }} Quyền Quản trị</label>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn primary">Tạo tài khoản</button>
+        <a class="btn" href="{% url 'qt_nguoi_dung' %}">Huỷ</a>
+      </div>
+    </form>
+  </div>
+{% endif %}
+{% endblock %}

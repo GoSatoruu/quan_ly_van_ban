@@ -29,12 +29,26 @@ def dia_chi_ip(request):
 def _khoa(request, username):
     ip = dia_chi_ip(request)
     ten = (username or "").strip().lower()
-    return f"dn-sai:tk:{ip}:{ten}", f"dn-sai:ip:{ip}"
+    gen = cache.get(f"dn-gen:{ten}", 0) if ten else 0
+    return f"dn-sai:tk:{gen}:{ip}:{ten}", f"dn-sai:ip:{ip}"
 
 
 def bi_khoa(request, username):
     k_tk, k_ip = _khoa(request, username)
     return cache.get(k_tk, 0) >= SAI_TOI_DA_TK or cache.get(k_ip, 0) >= SAI_TOI_DA_IP
+
+
+def dang_bi_khoa_tai_khoan(username):
+    ten = (username or "").strip().lower()
+    return bool(ten and cache.get(f"dn-bi-khoa:{ten}"))
+
+
+def xoa_khoa_dang_nhap(username):
+    ten = (username or "").strip().lower()
+    if not ten:
+        return
+    cache.set(f"dn-gen:{ten}", cache.get(f"dn-gen:{ten}", 0) + 1, 86400 * 30)
+    cache.delete(f"dn-bi-khoa:{ten}")
 
 
 def _tang(key):
@@ -48,13 +62,19 @@ def _ghi_sai(sender, credentials, request=None, **kwargs):
     username = credentials.get("username", "")
     if bi_khoa(request, username):
         return  # đang khoá: không gia hạn thêm
-    for key in _khoa(request, username):
-        _tang(key)
+    k_tk, k_ip = _khoa(request, username)
+    so_tk = _tang(k_tk)
+    _tang(k_ip)
+    ten = (username or "").strip().lower()
+    if ten and so_tk >= SAI_TOI_DA_TK:
+        cache.set(f"dn-bi-khoa:{ten}", True, THOI_GIAN_KHOA)
 
 
 @receiver(user_logged_in)
 def _xoa_dem(sender, request, user, **kwargs):
-    cache.delete(_khoa(request, user.get_username())[0])
+    ten = user.get_username().strip().lower()
+    cache.delete(_khoa(request, ten)[0])
+    cache.delete(f"dn-bi-khoa:{ten}")
 
 
 class GioiHanDangNhapBackend(ModelBackend):

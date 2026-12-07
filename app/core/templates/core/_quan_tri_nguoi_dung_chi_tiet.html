@@ -1,0 +1,64 @@
+{% url 'qt_nguoi_dung_hd' target.pk as hd_url %}
+<div class="d-head">
+  <div>
+    <div class="mono muted">
+      Tài khoản ·
+      {% if target.is_staff %}<span class="badge tt-cho_duyet">Quản trị</span>{% else %}<span class="badge tt-dang_th">Lãnh đạo</span>{% endif %}
+      {% if not target.is_active %}<span class="badge tt-huy">Đã khoá</span>{% endif %}
+      {% if target.dang_bi_khoa %}<span class="badge dr-tra_lai">Tạm khoá đăng nhập</span>{% endif %}
+    </div>
+    <h2>{{ target.username }}{% if target.get_full_name %} <span class="h1-sub">· {{ target.get_full_name }}</span>{% endif %}</h2>
+  </div>
+  <div class="d-head-actions">
+    <button class="btn icon" data-close title="Đóng (Esc)">✕</button>
+  </div>
+</div>
+
+<div class="actions">
+  <form method="post" action="{{ hd_url }}">{% csrf_token %}<input type="hidden" name="next">
+    <button class="btn" name="hanh_dong" value="go_khoa">Gỡ tạm khoá đăng nhập sai</button>
+  </form>
+  {% if target.pk != request.user.pk %}
+  <form method="post" action="{{ hd_url }}">{% csrf_token %}<input type="hidden" name="next">
+    <button class="btn" name="hanh_dong" value="bat_tat_quan_tri">
+      {% if target.is_staff %}Gỡ quyền Quản trị{% else %}Cấp quyền Quản trị{% endif %}
+    </button>
+  </form>
+  <form method="post" action="{{ hd_url }}" data-confirm="Thay đổi trạng thái hoạt động của tài khoản {{ target.username }}?">{% csrf_token %}<input type="hidden" name="next">
+    <button class="btn{% if target.is_active %} danger-text{% endif %}" name="hanh_dong" value="bat_tat_hoat_dong">
+      {% if target.is_active %}Tạm ngưng tài khoản{% else %}Mở lại tài khoản{% endif %}
+    </button>
+  </form>
+  {% endif %}
+</div>
+
+<section class="ro">
+  <h3><span class="num">1</span> Thông tin &amp; Phân quyền</h3>
+  <form method="post" action="{% url 'qt_nguoi_dung_sua' target.pk %}" class="form qt-form-compact">
+    {% csrf_token %}
+    <input type="hidden" name="hanh_dong" value="cap_nhat">
+    <div class="grid2">
+      {% include "core/_field.html" with f=form.first_name %}
+      {% include "core/_field.html" with f=form.last_name %}
+    </div>
+    {% include "core/_field.html" with f=form.email %}
+    <div class="qt-checks-row">
+      <label class="check-label">{{ form.is_active }} Đang hoạt động</label>
+      <label class="check-label">{{ form.is_staff }} Quyền Quản trị</label>
+    </div>
+    <button type="submit" class="btn primary">Lưu thông tin</button>
+  </form>
+</section>
+
+<section class="ro">
+  <h3><span class="num">2</span> Đặt lại mật khẩu</h3>
+  <form method="post" action="{% url 'qt_nguoi_dung_sua' target.pk %}" class="form qt-form-compact">
+    {% csrf_token %}
+    <input type="hidden" name="hanh_dong" value="doi_mat_khau">
+    <div class="grid2">
+      {% include "core/_field.html" with f=mk_form.password1 %}
+      {% include "core/_field.html" with f=mk_form.password2 %}
+    </div>
+    <button type="submit" class="btn">Cập nhật mật khẩu</button>
+  </form>
+</section>

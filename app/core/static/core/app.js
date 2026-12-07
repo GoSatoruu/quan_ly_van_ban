@@ -267,15 +267,26 @@
     });
   }
 
-  // Tạo nhanh nhiệm vụ từ 1 văn bản chỉ đạo bằng Hermes / LLM
+  // Tạo nhanh nhiệm vụ từ văn bản chỉ đạo bằng AI Harness
   const aiCard = document.getElementById("ai-import-card");
   const aiFile = document.getElementById("ai-doc-file");
+  const aiExistingVb = document.getElementById("ai-existing-vb");
+  const aiDocText = document.getElementById("ai-doc-text");
   const aiNote = document.getElementById("ai-doc-note");
   const aiBtn = document.getElementById("ai-extract-btn");
   const aiStatus = document.getElementById("ai-extract-status");
+  const aiResultPanel = document.getElementById("ai-result-panel");
+  const aiRo6Pills = document.getElementById("ai-ro6-pills");
+  const aiSummaryText = document.getElementById("ai-summary-text");
+  const aiMocWrap = document.getElementById("ai-moc-wrap");
+  const aiMocList = document.getElementById("ai-moc-list");
+  const aiMocJson = document.getElementById("ai-moc-json");
   const nvForm = document.getElementById("nv-form");
 
-  if (aiCard && aiFile && aiBtn && aiStatus && nvForm) {
+  if (aiCard && aiBtn && aiStatus && nvForm) {
+    let activeMode = "file";
+    let lastUploadedVbId = "";
+
     function markFilled(el) {
       if (!el) return;
       el.classList.add("ai-filled");
@@ -318,21 +329,61 @@
       });
     }
 
-    aiBtn.addEventListener("click", async () => {
-      if (!aiFile.files || !aiFile.files.length) {
-        aiStatus.innerHTML = '<span class="error">Vui lòng chọn tệp văn bản chỉ đạo trước.</span>';
-        aiFile.focus();
-        return;
-      }
+    function renderRo6Pills(container, items) {
+      if (!container || !Array.isArray(items)) return;
+      container.innerHTML = "";
+      items.forEach((it) => {
+        const span = document.createElement("span");
+        span.className = `ro6-pill ${it.dat ? "ok" : "miss"}`;
+        span.textContent = `${it.dat ? "✓" : "!"} ${it.nhom}`;
+        container.appendChild(span);
+      });
+    }
 
+    aiCard.querySelectorAll("[data-ai-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeMode = btn.dataset.aiMode || "file";
+        aiCard.querySelectorAll("[data-ai-mode]").forEach((b) => b.classList.toggle("active", b === btn));
+        aiCard.querySelectorAll("[data-ai-panel]").forEach((p) => {
+          p.classList.toggle("hidden", p.dataset.aiPanel !== activeMode);
+        });
+      });
+    });
+
+    aiBtn.addEventListener("click", async () => {
       const csrf = nvForm.querySelector('input[name="csrfmiddlewaretoken"]');
       const fd = new FormData();
-      fd.append("file", aiFile.files[0]);
+
+      if (activeMode === "file") {
+        if (!aiFile || !aiFile.files || !aiFile.files.length) {
+          aiStatus.innerHTML = '<span class="error">Vui lòng chọn tệp văn bản chỉ đạo trước.</span>';
+          if (aiFile) aiFile.focus();
+          return;
+        }
+        fd.append("file", aiFile.files[0]);
+        if (lastUploadedVbId) fd.append("cap_nhat_vb_id", lastUploadedVbId);
+      } else if (activeMode === "existing") {
+        if (!aiExistingVb || !aiExistingVb.value) {
+          aiStatus.innerHTML = '<span class="error">Vui lòng chọn một văn bản đầu vào có sẵn.</span>';
+          if (aiExistingVb) aiExistingVb.focus();
+          return;
+        }
+        fd.append("van_ban_id", aiExistingVb.value);
+      } else {
+        const rawTxt = aiDocText ? aiDocText.value.trim() : "";
+        if (!rawTxt) {
+          aiStatus.innerHTML = '<span class="error">Vui lòng dán nội dung chỉ đạo trước.</span>';
+          if (aiDocText) aiDocText.focus();
+          return;
+        }
+        fd.append("van_ban_tho", rawTxt);
+      }
+
       if (aiNote && aiNote.value.trim()) fd.append("yeu_cau", aiNote.value.trim());
 
       aiBtn.disabled = true;
       aiBtn.textContent = "Đang phân tích…";
-      aiStatus.textContent = "Đang tải văn bản và gọi Hermes/LLM trích xuất thông tin 6 rõ…";
+      aiStatus.textContent = "Đang phân tích văn bản và trích xuất thông tin 6 rõ…";
 
       try {
         const resp = await fetch(aiCard.dataset.extractUrl, {
@@ -346,16 +397,16 @@
           throw new Error((data && data.error) || `Lỗi máy chủ (${resp.status})`);
         }
 
-        // Gắn văn bản vừa lưu vào danh sách Văn bản đầu vào và tự động chọn
         const dauVaoSel = nvForm.querySelector('select[name="dau_vao"]');
         if (dauVaoSel && data.van_ban) {
+          if (activeMode === "file") lastUploadedVbId = String(data.van_ban.id);
           let opt = dauVaoSel.querySelector(`option[value="${data.van_ban.id}"]`);
           if (!opt) {
             opt = document.createElement("option");
             opt.value = String(data.van_ban.id);
-            opt.textContent = data.van_ban.label;
             dauVaoSel.prepend(opt);
           }
+          opt.textContent = data.van_ban.label;
           opt.selected = true;
           markFilled(dauVaoSel);
         }
@@ -374,27 +425,32 @@
         setFieldVal("quyen_quyet_dinh", nv.quyen_quyet_dinh);
 
         const phSel = nvForm.querySelector('select[name="phoi_hop"]');
-        if (phSel && Array.isArray(nv.phoi_hop_ids) && nv.phoi_hop_ids.length) {
+        if (phSel && Array.isArray(nv.phoi_hop_ids)) {
           const wanted = new Set(nv.phoi_hop_ids.map(String));
           Array.from(phSel.options).forEach((o) => {
             o.selected = wanted.has(o.value);
           });
-          markFilled(phSel);
+          if (wanted.size) markFilled(phSel);
         }
 
         fillDauRa(nv.dau_ra);
 
+        if (aiMocJson) {
+          aiMocJson.value = Array.isArray(data.moc_tien_do) && data.moc_tien_do.length ? JSON.stringify(data.moc_tien_do) : "";
+        }
+
         aiStatus.innerHTML = "";
         const okSpan = document.createElement("span");
         okSpan.className = "ok";
-        okSpan.textContent = `Đã lưu văn bản và điền sẵn (${data.engine}).`;
+        const sec = data.thoi_gian_giay ? ` · ${data.thoi_gian_giay}s` : "";
+        okSpan.textContent = `Đã điền sẵn (${data.engine}${sec}).`;
         aiStatus.appendChild(okSpan);
 
         if (data.van_ban && data.van_ban.preview_url) {
           const pvBtn = document.createElement("button");
           pvBtn.type = "button";
           pvBtn.className = "doc-chip doc-chip-in";
-          pvBtn.textContent = `📄 Xem trước ${data.van_ban.ten_ngan}`;
+          pvBtn.textContent = `Xem trước ${data.van_ban.ten_ngan}`;
           pvBtn.dataset.previewUrl = data.van_ban.preview_url;
           pvBtn.dataset.downloadUrl = data.van_ban.download_url || data.van_ban.preview_url;
           pvBtn.dataset.previewTitle = data.van_ban.label || data.van_ban.ten_ngan;
@@ -408,6 +464,28 @@
           warnSpan.textContent = `Lưu ý: ${data.warning}`;
           aiStatus.appendChild(warnSpan);
         }
+
+        if (aiResultPanel) {
+          aiResultPanel.classList.remove("hidden");
+          renderRo6Pills(aiRo6Pills, data.danh_gia_6_ro);
+          if (aiSummaryText) {
+            const pt = data.phan_tich || {};
+            aiSummaryText.textContent = [pt.tom_tat, pt.luu_y ? `Lưu ý: ${pt.luu_y}` : ""].filter(Boolean).join(" — ");
+          }
+          if (aiMocWrap && aiMocList) {
+            aiMocList.innerHTML = "";
+            if (Array.isArray(data.moc_tien_do) && data.moc_tien_do.length) {
+              data.moc_tien_do.forEach((m) => {
+                const li = document.createElement("li");
+                li.textContent = m.han ? `${m.ten} (hạn ${m.han})` : m.ten;
+                aiMocList.appendChild(li);
+              });
+              aiMocWrap.classList.remove("hidden");
+            } else {
+              aiMocWrap.classList.add("hidden");
+            }
+          }
+        }
       } catch (err) {
         aiStatus.innerHTML = "";
         const errSpan = document.createElement("span");
@@ -419,6 +497,252 @@
         aiBtn.textContent = "Phân tích & Điền tự động";
       }
     });
+  }
+
+  // Trích xuất thông tin nhanh trên trang Văn bản mới
+  const vbAiBar = document.getElementById("vb-ai-bar");
+  const vbAiBtn = document.getElementById("vb-ai-btn");
+  const vbAiStatus = document.getElementById("vb-ai-status");
+  const vbForm = document.getElementById("vb-form");
+  if (vbAiBar && vbAiBtn && vbAiStatus && vbForm) {
+    vbAiBtn.addEventListener("click", async () => {
+      const fileInp = vbForm.querySelector('input[type="file"][name="file"]');
+      if (!fileInp || !fileInp.files || !fileInp.files.length) {
+        vbAiStatus.innerHTML = '<span class="error">Hãy chọn tệp ở ô “Tệp đính kèm” trước.</span>';
+        if (fileInp) fileInp.focus();
+        return;
+      }
+      const csrf = vbForm.querySelector('input[name="csrfmiddlewaretoken"]');
+      const fd = new FormData();
+      fd.append("file", fileInp.files[0]);
+
+      vbAiBtn.disabled = true;
+      vbAiBtn.textContent = "Đang đọc tệp…";
+      vbAiStatus.textContent = "Đang trích xuất thông tin văn bản…";
+      try {
+        const resp = await fetch(vbAiBar.dataset.extractUrl, {
+          method: "POST",
+          body: fd,
+          headers: csrf ? { "X-CSRFToken": csrf.value } : {},
+          credentials: "same-origin",
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          throw new Error((data && data.error) || `Lỗi máy chủ (${resp.status})`);
+        }
+        const vb = data.van_ban || {};
+        ["so_ky_hieu", "ngay_ban_hanh", "loai", "chieu", "co_quan_ban_hanh", "trich_yeu", "ghi_chu"].forEach((k) => {
+          const el = vbForm.querySelector(`[name="${k}"]`);
+          if (el && vb[k]) {
+            el.value = vb[k];
+            el.classList.add("ai-filled");
+            setTimeout(() => el.classList.remove("ai-filled"), 3500);
+          }
+        });
+        vbAiStatus.innerHTML = "";
+        const okSpan = document.createElement("span");
+        okSpan.className = "ok";
+        okSpan.textContent = `Đã điền (${data.engine}).` + (data.warning ? ` Lưu ý: ${data.warning}` : "");
+        vbAiStatus.appendChild(okSpan);
+      } catch (err) {
+        vbAiStatus.innerHTML = "";
+        const errSpan = document.createElement("span");
+        errSpan.className = "error";
+        errSpan.textContent = err.message;
+        vbAiStatus.appendChild(errSpan);
+      } finally {
+        vbAiBtn.disabled = false;
+        vbAiBtn.textContent = "Trích xuất thông tin (AI)";
+      }
+    });
+  }
+
+  // Trang Quản trị -> Cấu hình AI / LLM & Playground
+  const llmForm = document.getElementById("llm-config-form");
+  const providerDataEl = document.getElementById("llm-provider-data");
+  if (llmForm && providerDataEl) {
+    let providers = {};
+    try {
+      providers = JSON.parse(providerDataEl.textContent || "{}");
+    } catch (_) {
+      providers = {};
+    }
+    const selProvider = llmForm.querySelector('[name="nha_cung_cap"]');
+    const inpModel = llmForm.querySelector('[name="model"]');
+    const inpUrl = llmForm.querySelector('[name="api_url"]');
+    const inpKey = llmForm.querySelector('[name="api_key_moi"]');
+    const toggleKeyBtn = document.getElementById("toggle-api-key");
+    const datalist = document.getElementById("llm-model-suggestions");
+    const hintEl = document.getElementById("llm-provider-hint");
+    const testBtn = document.getElementById("llm-test-btn");
+    const testResult = document.getElementById("llm-test-result");
+
+    function syncProviderUI(code, replaceModel) {
+      const info = providers[code];
+      if (!info) return;
+      document.querySelectorAll("[data-provider-card]").forEach((card) => {
+        card.classList.toggle("active", card.dataset.providerCard === code);
+      });
+      if (datalist) {
+        datalist.innerHTML = "";
+        (info.models || []).forEach((m) => {
+          const opt = document.createElement("option");
+          opt.value = m;
+          datalist.appendChild(opt);
+        });
+      }
+      if (inpModel && (replaceModel || !inpModel.value.trim())) {
+        inpModel.value = info.default_model || "";
+      }
+      if (inpUrl) {
+        inpUrl.placeholder = info.default_url || "Ví dụ: http://host.docker.internal:11434/v1/chat/completions";
+      }
+      if (hintEl) {
+        hintEl.textContent = `${info.hint || ""}${info.default_url ? ` (Mặc định: ${info.default_url})` : ""}`;
+      }
+    }
+
+    if (selProvider) {
+      syncProviderUI(selProvider.value, false);
+      selProvider.addEventListener("change", () => syncProviderUI(selProvider.value, true));
+      document.querySelectorAll("[data-provider-card]").forEach((card) => {
+        card.addEventListener("click", () => {
+          selProvider.value = card.dataset.providerCard;
+          syncProviderUI(selProvider.value, true);
+        });
+      });
+    }
+
+    if (toggleKeyBtn && inpKey) {
+      toggleKeyBtn.addEventListener("click", () => {
+        const isPwd = inpKey.type === "password";
+        inpKey.type = isPwd ? "text" : "password";
+        toggleKeyBtn.textContent = isPwd ? "Ẩn" : "Hiện";
+      });
+    }
+
+    if (testBtn && testResult) {
+      testBtn.addEventListener("click", async () => {
+        const csrf = llmForm.querySelector('input[name="csrfmiddlewaretoken"]');
+        const fd = new FormData(llmForm);
+        testBtn.disabled = true;
+        testBtn.textContent = "Đang kiểm tra…";
+        testResult.className = "small muted";
+        testResult.textContent = "Đang gửi yêu cầu kiểm tra kết nối…";
+        try {
+          const resp = await fetch(testBtn.dataset.testUrl, {
+            method: "POST",
+            body: fd,
+            headers: csrf ? { "X-CSRFToken": csrf.value } : {},
+            credentials: "same-origin",
+          });
+          const data = await resp.json();
+          if (data.ok) {
+            testResult.className = "small ok";
+            testResult.textContent = `Kết nối ${data.provider} (${data.model}) thành công sau ${data.latency_ms} ms.`;
+          } else {
+            testResult.className = "small error";
+            testResult.textContent = `Thất bại (${data.latency_ms || 0} ms): ${data.error || "Không rõ lỗi"}`;
+          }
+        } catch (err) {
+          testResult.className = "small error";
+          testResult.textContent = `Lỗi kiểm tra: ${err.message}`;
+        } finally {
+          testBtn.disabled = false;
+          testBtn.textContent = "Kiểm tra kết nối API";
+        }
+      });
+    }
+
+    const pgBox = document.getElementById("llm-playground");
+    const pgFile = document.getElementById("pg-file");
+    const pgText = document.getElementById("pg-text");
+    const pgNote = document.getElementById("pg-note");
+    const pgBtn = document.getElementById("pg-run-btn");
+    const pgStatus = document.getElementById("pg-status");
+    const pgResult = document.getElementById("pg-result");
+    const pgMeta = document.getElementById("pg-meta");
+    const pgRo6 = document.getElementById("pg-ro6");
+    const pgSummary = document.getElementById("pg-summary");
+    const pgJson = document.getElementById("pg-json");
+
+    if (pgBox && pgBtn && pgStatus && pgResult) {
+      pgBtn.addEventListener("click", async () => {
+        const hasFile = pgFile && pgFile.files && pgFile.files.length > 0;
+        const txt = pgText ? pgText.value.trim() : "";
+        if (!hasFile && !txt) {
+          pgStatus.className = "small error";
+          pgStatus.textContent = "Chọn tệp hoặc nhập nội dung văn bản thử nghiệm.";
+          return;
+        }
+        const csrf = llmForm.querySelector('input[name="csrfmiddlewaretoken"]');
+        const fd = new FormData(llmForm);
+        if (hasFile) fd.append("file", pgFile.files[0]);
+        if (txt) fd.append("van_ban_tho", txt);
+        if (pgNote && pgNote.value.trim()) fd.append("yeu_cau", pgNote.value.trim());
+
+        pgBtn.disabled = true;
+        pgBtn.textContent = "Đang chạy…";
+        pgStatus.className = "small muted";
+        pgStatus.textContent = "Đang chạy Harness phân tích 6 rõ…";
+        try {
+          const resp = await fetch(pgBox.dataset.testExtractUrl, {
+            method: "POST",
+            body: fd,
+            headers: csrf ? { "X-CSRFToken": csrf.value } : {},
+            credentials: "same-origin",
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            throw new Error((data && data.error) || `Lỗi máy chủ (${resp.status})`);
+          }
+          const r = data.result || {};
+          pgStatus.className = "small ok";
+          pgStatus.textContent = `Hoàn tất trong ${r.thoi_gian_giay || 0}s.`;
+          pgResult.classList.remove("hidden");
+
+          if (pgMeta) {
+            pgMeta.innerHTML = "";
+            const badge = document.createElement("span");
+            badge.className = "badge tt-dang_th";
+            badge.textContent = r.engine || "LLM";
+            pgMeta.appendChild(badge);
+            if (r.warning) {
+              const w = document.createElement("span");
+              w.className = "muted";
+              w.textContent = r.warning;
+              pgMeta.appendChild(w);
+            }
+          }
+          if (pgRo6 && Array.isArray(r.danh_gia_6_ro)) {
+            pgRo6.innerHTML = "";
+            r.danh_gia_6_ro.forEach((it) => {
+              const span = document.createElement("span");
+              span.className = `ro6-pill ${it.dat ? "ok" : "miss"}`;
+              span.textContent = `${it.dat ? "✓" : "!"} ${it.nhom}`;
+              pgRo6.appendChild(span);
+            });
+          }
+          if (pgSummary) {
+            const pt = r.phan_tich || {};
+            pgSummary.textContent = [pt.tom_tat, pt.luu_y ? `Lưu ý: ${pt.luu_y}` : ""].filter(Boolean).join(" — ");
+          }
+          if (pgJson) {
+            pgJson.textContent = JSON.stringify(
+              { van_ban: r.van_ban, nhiem_vu: r.nhiem_vu, moc_tien_do: r.moc_tien_do },
+              null,
+              2
+            );
+          }
+        } catch (err) {
+          pgStatus.className = "small error";
+          pgStatus.textContent = err.message;
+        } finally {
+          pgBtn.disabled = false;
+          pgBtn.textContent = "Chạy thử Harness";
+        }
+      });
+    }
   }
 
   if (!drawer) return;

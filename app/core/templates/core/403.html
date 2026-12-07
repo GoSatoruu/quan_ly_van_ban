@@ -1,0 +1,13 @@
+{% extends "core/base.html" %}
+{% block title %}Không có quyền truy cập{% endblock %}
+{% block main_class %}narrow{% endblock %}
+{% block content %}
+<div class="card qt-empty-card">
+  <div class="kicker">403 · Hạn chế quyền</div>
+  <h1>Không có quyền truy cập mục Quản trị</h1>
+  <p class="muted">Chỉ tài khoản có quyền <b>Quản trị</b> mới xem và thay đổi được cấu hình AI, người dùng và nhật ký hệ thống.</p>
+  <div class="form-actions">
+    <a class="btn primary" href="{% url 'nv_list' %}">Quay lại bảng nhiệm vụ</a>
+  </div>
+</div>
+{% endblock %}

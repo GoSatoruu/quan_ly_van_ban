@@ -3,8 +3,20 @@
 {% block main_class %}narrow{% endblock %}
 {% block content %}
 <h1>{% if vb.pk %}Sửa văn bản {{ vb.ten_ngan }}{% else %}Văn bản mới{% endif %}</h1>
-<form method="post" enctype="multipart/form-data" class="form">
+<form method="post" enctype="multipart/form-data" class="form" id="vb-form">
   {% csrf_token %}
+  {% if not vb.pk %}
+  <div class="vb-ai-bar" id="vb-ai-bar" data-extract-url="{% url 'vb_trich_xuat_ai' %}">
+    <div>
+      <strong>Điền nhanh từ tệp đính kèm</strong>
+      <span class="small muted">Chọn tệp ở mục “Tệp đính kèm” bên dưới rồi bấm để AI tự đọc số ký hiệu, ngày, cơ quan và trích yếu.</span>
+    </div>
+    <div class="vb-ai-actions">
+      <button type="button" class="btn" id="vb-ai-btn">Trích xuất thông tin (AI)</button>
+      <span id="vb-ai-status" class="small muted" aria-live="polite"></span>
+    </div>
+  </div>
+  {% endif %}
   <fieldset>
     <div class="grid2">
       {% include "core/_field.html" with f=form.so_ky_hieu %}

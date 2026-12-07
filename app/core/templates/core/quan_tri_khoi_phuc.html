@@ -1,0 +1,71 @@
+{% extends "core/quan_tri_base.html" %}
+{% load qlvb %}
+{% block qt_title %}Dữ liệu đã ẩn{% endblock %}
+{% block qt_content %}
+<section class="card qt-panel qt-mb">
+  <div class="qt-panel-head">
+    <div>
+      <div class="kicker">Khôi phục</div>
+      <h2>Nhiệm vụ đã ẩn ({{ nv_an|length }})</h2>
+    </div>
+  </div>
+  <div class="table-wrap qt-table-flat">
+    <table class="grid">
+      <thead><tr><th>Mã</th><th>Nhiệm vụ</th><th>Chủ trì</th><th>Trạng thái</th><th class="w-tt">Thao tác</th></tr></thead>
+      <tbody>
+        {% for nv in nv_an %}
+        <tr>
+          <td><span class="code">{{ nv.ma }}</span></td>
+          <td><b>{{ nv.tieu_de }}</b></td>
+          <td>{{ nv.chu_tri|ten|default:"—" }}</td>
+          <td><span class="badge tt-{{ nv.trang_thai }}">{{ nv.get_trang_thai_display }}</span></td>
+          <td>
+            <form method="post" action="{% url 'qt_khoi_phuc_hd' %}">
+              {% csrf_token %}
+              <input type="hidden" name="loai" value="nhiem_vu">
+              <input type="hidden" name="pk" value="{{ nv.pk }}">
+              <button class="btn primary">Khôi phục</button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr class="empty"><td colspan="5">Không có nhiệm vụ nào bị ẩn.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card qt-panel">
+  <div class="qt-panel-head">
+    <div>
+      <div class="kicker">Khôi phục</div>
+      <h2>Văn bản đã ẩn ({{ vb_an|length }})</h2>
+    </div>
+  </div>
+  <div class="table-wrap qt-table-flat">
+    <table class="grid">
+      <thead><tr><th>Số, ký hiệu</th><th>Loại</th><th>Trích yếu</th><th class="w-tt">Thao tác</th></tr></thead>
+      <tbody>
+        {% for vb in vb_an %}
+        <tr>
+          <td><span class="code">{{ vb.ten_ngan }}</span></td>
+          <td>{{ vb.get_loai_display }}</td>
+          <td>{{ vb.trich_yeu|truncatechars:140 }}</td>
+          <td>
+            <form method="post" action="{% url 'qt_khoi_phuc_hd' %}">
+              {% csrf_token %}
+              <input type="hidden" name="loai" value="van_ban">
+              <input type="hidden" name="pk" value="{{ vb.pk }}">
+              <button class="btn primary">Khôi phục</button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr class="empty"><td colspan="4">Không có văn bản nào bị ẩn.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

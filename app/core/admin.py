@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import CanBo, DauRaYeuCau, MocTienDo, NhatKy, NhiemVu, VanBan
+from .models import CanBo, CauHinhLLM, DauRaYeuCau, MocTienDo, NhatKy, NhiemVu, VanBan
 
 
 @admin.register(CanBo)
@@ -49,3 +49,9 @@ class NhatKyAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(CauHinhLLM)
+class CauHinhLLMAdmin(admin.ModelAdmin):
+    list_display = ("nha_cung_cap", "model", "che_do", "kich_hoat", "cap_nhat_luc")
+    exclude = ("api_key_ma_hoa",)

@@ -1,0 +1,91 @@
+{% extends "core/quan_tri_base.html" %}
+{% load qlvb %}
+{% block qt_title %}Người dùng{% endblock %}
+{% block qt_content %}
+<div class="toolbar">
+  <form method="get" class="search">
+    <input type="search" name="q" value="{{ q }}" placeholder="Tìm tên đăng nhập, họ tên, email…">
+  </form>
+  <button type="button" class="btn primary" data-toggle="#qt-user-create-card">+ Thêm tài khoản</button>
+</div>
+
+<section id="qt-user-create-card" class="card qt-panel qt-mb{% if not mo_form_tao %} hidden{% endif %}">
+  <div class="qt-panel-head">
+    <div>
+      <div class="kicker">Tài khoản đăng nhập</div>
+      <h2>Tạo tài khoản mới</h2>
+    </div>
+    <button type="button" class="btn icon" data-toggle="#qt-user-create-card" aria-label="Đóng">✕</button>
+  </div>
+  <form method="post" class="form qt-form-compact">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="error">{{ form.non_field_errors }}</div>{% endif %}
+    <div class="grid2">
+      {% include "core/_field.html" with f=form.username %}
+      {% include "core/_field.html" with f=form.email %}
+      {% include "core/_field.html" with f=form.first_name %}
+      {% include "core/_field.html" with f=form.last_name %}
+      {% include "core/_field.html" with f=form.password1 %}
+      {% include "core/_field.html" with f=form.password2 %}
+    </div>
+    <div class="qt-checks-row">
+      <label class="check-label">{{ form.is_active }} Đang hoạt động</label>
+      <label class="check-label">{{ form.is_staff }} Quyền Quản trị (vào được mục Quản trị)</label>
+    </div>
+    <div class="qt-actions-row">
+      <button type="submit" class="btn primary">Tạo tài khoản</button>
+    </div>
+  </form>
+</section>
+
+<div class="table-wrap">
+  <table class="grid">
+    <thead>
+      <tr>
+        <th>Tên đăng nhập</th>
+        <th>Họ và tên</th>
+        <th class="hide-sm">Email</th>
+        <th>Vai trò</th>
+        <th>Trạng thái</th>
+        <th class="hide-sm">Đăng nhập gần nhất</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for u in ds %}
+      <tr data-id="{{ u.pk }}" tabindex="0">
+        <td>
+          <span class="person">
+            <span class="avatar sm" aria-hidden="true">{{ u.get_full_name|default:u.username|slice:":1"|upper }}</span>
+            <span class="code">{{ u.username }}</span>
+            {% if u.pk == request.user.pk %}<span class="tag">Bạn</span>{% endif %}
+          </span>
+        </td>
+        <td>{{ u.get_full_name|default:"—" }}</td>
+        <td class="hide-sm small">{{ u.email|default:"—" }}</td>
+        <td>
+          {% if u.is_superuser or u.is_staff %}
+            <span class="badge tt-cho_duyet">Quản trị</span>
+          {% else %}
+            <span class="badge tt-dang_th">Lãnh đạo</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if not u.is_active %}
+            <span class="badge tt-huy">Đã khoá</span>
+          {% elif u.dang_bi_khoa %}
+            <span class="badge dr-tra_lai">Tạm khoá đăng nhập sai</span>
+          {% else %}
+            <span class="badge tt-hoan_thanh">Hoạt động</span>
+          {% endif %}
+        </td>
+        <td class="hide-sm small muted mono">{{ u.last_login|date:"H:i d/m/Y"|default:"Chưa đăng nhập" }}</td>
+      </tr>
+      {% empty %}
+      <tr class="empty"><td colspan="6">Không tìm thấy tài khoản nào.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block drawer %}{% url 'qt_nguoi_dung_sua' 0 as url_template %}{% include "core/_drawer.html" with url_template=url_template %}{% endblock %}

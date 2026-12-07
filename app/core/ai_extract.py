@@ -1,6 +1,11 @@
-"""Harness trích xuất thông tin 6 rõ từ văn bản chỉ đạo bằng Hermes Agent (HTTP / CLI)
-kèm bộ phân tích quy tắc tiếng Việt làm dự phòng khi chưa cấu hình Hermes."""
+"""Harness trích xuất thông tin 6 rõ từ văn bản chỉ đạo.
 
+Hỗ trợ gọi trực tiếp API LLM (Google Gemini, OpenAI, Anthropic Claude, OpenRouter,
+DeepSeek, Groq, Ollama/vLLM/OpenAI-compatible), Hermes Agent (HTTP/CLI) theo .env,
+và bộ phân tích quy tắc tiếng Việt làm dự phòng.
+"""
+
+import base64
 import json
 import os
 import re
@@ -8,7 +13,10 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
+import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -16,42 +24,296 @@ import zlib
 from datetime import date
 
 from django.conf import settings
+from django.db import DatabaseError
 from django.utils import timezone
 
-from .models import CanBo, LoaiVanBan, VanBan
+from .models import CanBo, CauHinhLLM, LoaiVanBan, VanBan
 
-MAX_TEXT_CHARS = 12000
+MAX_TEXT_CHARS = 24000
+MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
+TEXT_EXTS = {".txt", ".md", ".csv"}
+IMAGE_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+}
+
+THONG_TIN_NHA_CUNG_CAP = {
+    "gemini": {
+        "label": "Google Gemini API",
+        "protocol": "gemini",
+        "default_url": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        "default_model": "gemini-2.5-flash",
+        "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
+        "supports_image": True,
+        "supports_pdf": True,
+        "requires_url": False,
+        "requires_key": True,
+        "hint": "Hỗ trợ đọc trực tiếp cả PDF scan và ảnh văn bản.",
+    },
+    "openai": {
+        "label": "OpenAI API",
+        "protocol": "openai",
+        "default_url": "https://api.openai.com/v1/chat/completions",
+        "default_model": "gpt-4o-mini",
+        "models": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1", "o4-mini"],
+        "supports_image": True,
+        "supports_pdf": False,
+        "requires_url": False,
+        "requires_key": True,
+        "hint": "Tương thích chuẩn OpenAI Chat Completions và ảnh chụp văn bản.",
+    },
+    "anthropic": {
+        "label": "Anthropic Claude API",
+        "protocol": "anthropic",
+        "default_url": "https://api.anthropic.com/v1/messages",
+        "default_model": "claude-sonnet-4-20250514",
+        "models": ["claude-sonnet-4-20250514", "claude-3-5-haiku-latest", "claude-3-7-sonnet-latest"],
+        "supports_image": True,
+        "supports_pdf": True,
+        "requires_url": False,
+        "requires_key": True,
+        "hint": "Hỗ trợ đọc trực tiếp PDF và ảnh chất lượng cao.",
+    },
+    "openrouter": {
+        "label": "OpenRouter",
+        "protocol": "openai",
+        "default_url": "https://openrouter.ai/api/v1/chat/completions",
+        "default_model": "google/gemini-2.5-flash",
+        "models": [
+            "google/gemini-2.5-flash",
+            "openai/gpt-4o-mini",
+            "anthropic/claude-sonnet-4",
+            "deepseek/deepseek-chat-v3-0324",
+        ],
+        "supports_image": True,
+        "supports_pdf": False,
+        "requires_url": False,
+        "requires_key": True,
+        "hint": "Một API key dùng được nhiều model khác nhau qua OpenRouter.",
+    },
+    "deepseek": {
+        "label": "DeepSeek API",
+        "protocol": "openai",
+        "default_url": "https://api.deepseek.com/chat/completions",
+        "default_model": "deepseek-chat",
+        "models": ["deepseek-chat", "deepseek-reasoner"],
+        "supports_image": False,
+        "supports_pdf": False,
+        "requires_url": False,
+        "requires_key": True,
+        "hint": "Chi phí thấp, xử lý tiếng Việt và văn bản hành chính tốt.",
+    },
+    "groq": {
+        "label": "Groq Cloud",
+        "protocol": "openai",
+        "default_url": "https://api.groq.com/openai/v1/chat/completions",
+        "default_model": "llama-3.3-70b-versatile",
+        "models": ["llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct"],
+        "supports_image": True,
+        "supports_pdf": False,
+        "requires_url": False,
+        "requires_key": True,
+        "hint": "Tốc độ phản hồi rất nhanh.",
+    },
+    "custom": {
+        "label": "Tuỳ chỉnh (OpenAI-compatible / Ollama / vLLM)",
+        "protocol": "openai",
+        "default_url": "",
+        "default_model": "qwen2.5:14b",
+        "models": ["qwen2.5:14b", "llama3.1:8b", "hermes"],
+        "supports_image": True,
+        "supports_pdf": False,
+        "requires_url": True,
+        "requires_key": False,
+        "hint": "Dùng cho Ollama (http://host.docker.internal:11434/v1), vLLM, LiteLLM hoặc Hermes HTTP.",
+    },
+}
+
+_DANH_XUNG = (
+    "đồng chí",
+    "dong chi",
+    "đ/c",
+    "d/c",
+    "ông",
+    "ong",
+    "bà",
+    "ba",
+    "anh",
+    "chi",
+    "chị",
+    "kính gửi",
+    "kinh gui",
+)
 
 
 def _local_tag(el):
     return el.tag.rsplit("}", 1)[-1]
 
 
+def _bo_dau(s):
+    if not s:
+        return ""
+    s = str(s).replace("đ", "d").replace("Đ", "D")
+    nfd = unicodedata.normalize("NFD", s)
+    return "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+
+
+def _chuan_hoa_ten(s):
+    txt = _bo_dau(s).lower().strip()
+    txt = re.sub(r"[,.;:()\[\]{}]+", " ", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    for prefix in _DANH_XUNG:
+        p = _bo_dau(prefix).lower()
+        if txt.startswith(p + " "):
+            txt = txt[len(p) + 1 :].strip()
+    return txt
+
+
+def _kiem_tra_url_an_toan(url):
+    u = (url or "").strip()
+    if not u:
+        return False, "Địa chỉ API đang trống."
+    parsed = urllib.parse.urlparse(u)
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False, "Địa chỉ API chỉ hỗ trợ giao thức http:// hoặc https://."
+    if not parsed.netloc:
+        return False, "Địa chỉ API thiếu tên máy chủ (host)."
+    return True, ""
+
+
+def _chuan_hoa_openai_url(url):
+    u = (url or "").strip()
+    if re.search(r"/v1/?$", u, re.I):
+        return u.rstrip("/") + "/chat/completions"
+    return u
+
+
+def _docx_xml_lines(xml_bytes):
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return []
+
+    body = next((el for el in root.iter() if _local_tag(el) == "body"), root)
+    lines = []
+
+    def _p_text(p_el):
+        parts = []
+        for node in p_el.iter():
+            tag = _local_tag(node)
+            if tag == "t" and node.text:
+                parts.append(node.text)
+            elif tag == "tab":
+                parts.append(" ")
+            elif tag == "br":
+                parts.append("\n")
+        return "".join(parts).strip()
+
+    for child in body:
+        tag = _local_tag(child)
+        if tag == "p":
+            txt = _p_text(child)
+            if txt:
+                lines.append(txt)
+        elif tag == "tbl":
+            for tr in child:
+                if _local_tag(tr) != "tr":
+                    continue
+                cells = []
+                for tc in tr:
+                    if _local_tag(tc) != "tc":
+                        continue
+                    cell_lines = [_p_text(p) for p in tc.iter() if _local_tag(p) == "p"]
+                    cell_txt = " ".join(ln for ln in cell_lines if ln).strip()
+                    if cell_txt:
+                        cells.append(cell_txt)
+                if cells:
+                    lines.append(" | ".join(cells))
+        else:
+            for p in child.iter():
+                if _local_tag(p) == "p":
+                    txt = _p_text(p)
+                    if txt:
+                        lines.append(txt)
+    return lines
+
+
 def _docx_text(fh):
     try:
         fh.seek(0)
         with zipfile.ZipFile(fh) as zf:
-            xml_bytes = zf.read("word/document.xml")
+            names = set(zf.namelist())
+            headers = sorted(n for n in names if re.match(r"^word/header\d*\.xml$", n))
+            footers = sorted(n for n in names if re.match(r"^word/footer\d*\.xml$", n))
+            ordered = headers + (["word/document.xml"] if "word/document.xml" in names else []) + footers
+            all_lines = []
+            for name in ordered:
+                all_lines.extend(_docx_xml_lines(zf.read(name)))
+        return "\n".join(all_lines)
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError, ValueError):
+        return ""
+
+
+def _odt_text(fh):
+    try:
+        fh.seek(0)
+        with zipfile.ZipFile(fh) as zf:
+            xml_bytes = zf.read("content.xml")
         root = ET.fromstring(xml_bytes)
     except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError, ValueError):
         return ""
 
     lines = []
     for el in root.iter():
-        if _local_tag(el) == "p":
-            parts = []
-            for node in el.iter():
-                tag = _local_tag(node)
-                if tag == "t" and node.text:
-                    parts.append(node.text)
-                elif tag == "tab":
-                    parts.append(" ")
-                elif tag == "br":
-                    parts.append("\n")
-            line = "".join(parts).strip()
-            if line:
-                lines.append(line)
+        if _local_tag(el) in ("p", "h"):
+            txt = "".join(el.itertext()).strip()
+            if txt:
+                lines.append(txt)
     return "\n".join(lines)
+
+
+def _xlsx_text(fh):
+    try:
+        fh.seek(0)
+        with zipfile.ZipFile(fh) as zf:
+            names = set(zf.namelist())
+            shared = []
+            if "xl/sharedStrings.xml" in names:
+                s_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+                for si in s_root:
+                    if _local_tag(si) == "si":
+                        shared.append("".join(si.itertext()).strip())
+            sheets = sorted(n for n in names if re.match(r"^xl/worksheets/sheet\d+\.xml$", n))
+            lines = []
+            for s_name in sheets[:5]:
+                root = ET.fromstring(zf.read(s_name))
+                for row in root.iter():
+                    if _local_tag(row) != "row":
+                        continue
+                    vals = []
+                    for c in row:
+                        if _local_tag(c) != "c":
+                            continue
+                        ctype = c.attrib.get("t", "")
+                        v_el = next((x for x in c if _local_tag(x) == "v"), None)
+                        if ctype == "inlineStr":
+                            txt = "".join(c.itertext()).strip()
+                        elif v_el is not None and v_el.text is not None:
+                            if ctype == "s" and v_el.text.isdigit():
+                                idx = int(v_el.text)
+                                txt = shared[idx] if 0 <= idx < len(shared) else v_el.text
+                            else:
+                                txt = v_el.text.strip()
+                        else:
+                            txt = ""
+                        if txt:
+                            vals.append(txt)
+                    if vals:
+                        lines.append(" | ".join(vals))
+            return "\n".join(lines)
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError, ValueError):
+        return ""
 
 
 def _pdf_text(fh):
@@ -65,7 +327,12 @@ def _pdf_text(fh):
         from pypdf import PdfReader  # type: ignore
 
         reader = PdfReader(io.BytesIO(data))
-        txt = "\n".join((p.extract_text() or "") for p in reader.pages).strip()
+        pages = []
+        for idx, page in enumerate(reader.pages, start=1):
+            p_txt = (page.extract_text() or "").strip()
+            if p_txt:
+                pages.append(f"[Trang {idx}]\n{p_txt}")
+        txt = "\n\n".join(pages).strip()
         if txt:
             return txt
     except Exception:
@@ -120,12 +387,58 @@ def trich_xuat_van_ban_tho(fh, filename):
     ext = os.path.splitext(filename)[1].lower()
     if ext == ".docx":
         return _docx_text(fh)
+    if ext == ".odt":
+        return _odt_text(fh)
+    if ext == ".xlsx":
+        return _xlsx_text(fh)
     if ext == ".pdf":
         return _pdf_text(fh)
-    if ext in {".txt", ".md", ".csv"}:
+    if ext in TEXT_EXTS:
         fh.seek(0)
         return fh.read().decode("utf-8", errors="replace").strip()
     return ""
+
+
+def _cat_van_ban_thong_minh(text, limit=MAX_TEXT_CHARS):
+    s = (text or "").strip()
+    if len(s) <= limit:
+        return s
+    head = int(limit * 0.67)
+    tail = limit - head
+    return (
+        s[:head].rstrip()
+        + "\n\n[... ĐÃ LƯỢC BỚT PHẦN GIỮA VĂN BẢN DÀI ĐỂ GIỮ ĐẦY ĐỦ PHẦN ĐẦU VÀ CHỮ KÝ/NƠI NHẬN CUỐI ...]\n\n"
+        + s[-tail:].lstrip()
+    )
+
+
+def _chuan_bi_dinh_kem(fh, filename, text):
+    """Chuẩn bị dữ liệu đính kèm base64 cho ảnh hoặc PDF scan ít chữ."""
+    if fh is None:
+        return None
+    ext = os.path.splitext(filename or "")[1].lower()
+    mime = IMAGE_MIME.get(ext)
+    kind = "image" if mime else ("pdf" if ext == ".pdf" else "")
+    if not kind:
+        return None
+    if kind == "pdf":
+        mime = "application/pdf"
+        if len((text or "").strip()) >= 120:
+            return None
+    try:
+        fh.seek(0)
+        raw = fh.read(MAX_ATTACHMENT_BYTES + 1)
+        fh.seek(0)
+    except OSError:
+        return None
+    if not raw or len(raw) > MAX_ATTACHMENT_BYTES:
+        return None
+    return {
+        "kind": kind,
+        "mime_type": mime,
+        "data_b64": base64.b64encode(raw).decode("ascii"),
+        "filename": filename,
+    }
 
 
 def _parse_date_str(val):
@@ -147,7 +460,22 @@ def _parse_date_str(val):
     return ""
 
 
-def _build_prompt(text, filename, yeu_cau, ds_can_bo):
+def _build_system_prompt(chi_dan_them=""):
+    base = (
+        "Bạn là trợ lý nghiệp vụ văn thư – điều hành công vụ Việt Nam theo nguyên tắc 6 rõ "
+        "(Rõ việc, Rõ người, Rõ thời gian, Rõ trách nhiệm, Rõ sản phẩm, Rõ thẩm quyền) "
+        "và thể thức văn bản hành chính theo Nghị định 30/2020/NĐ-CP.\n"
+        "Nhiệm vụ của bạn là đọc kỹ văn bản chỉ đạo (hoặc ảnh/PDF scan đính kèm), hiểu đúng ngữ cảnh "
+        "và trả về DUY NHẤT một đối tượng JSON hợp lệ theo schema được yêu cầu. "
+        "Không viết lời giải thích ngoài JSON, không bọc markdown nếu không cần thiết."
+    )
+    extra = (chi_dan_them or "").strip()
+    if extra:
+        base += f"\n\nChỉ dẫn bổ sung của đơn vị:\n{extra}"
+    return base
+
+
+def _build_prompt(text, filename, yeu_cau, ds_can_bo, has_attachment=False):
     can_bo_lines = [
         f"- id={cb.pk} | ho_ten={cb.ho_ten} | chuc_vu={cb.chuc_vu or '-'} | don_vi={cb.don_vi or '-'}"
         for cb in ds_can_bo
@@ -155,52 +483,75 @@ def _build_prompt(text, filename, yeu_cau, ds_can_bo):
     can_bo_block = "\n".join(can_bo_lines) if can_bo_lines else "(Chưa có cán bộ trong danh bạ)"
     loai_choices = ", ".join(f"{k} ({v})" for k, v in LoaiVanBan.choices)
     today_str = timezone.localdate().isoformat()
-    doc_body = (text or "").strip()[:MAX_TEXT_CHARS]
+    doc_body = _cat_van_ban_thong_minh(text)
     if not doc_body:
-        doc_body = f"(Không trích xuất được nội dung văn bản từ tệp: {filename}. Hãy suy luận tối thiểu từ tên tệp và yêu cầu bổ sung.)"
+        if has_attachment:
+            doc_body = (
+                f"(Tệp {filename} là ảnh hoặc PDF scan; vui lòng đọc trực tiếp từ tệp đính kèm "
+                "để trích xuất đầy đủ thông tin.)"
+            )
+        else:
+            doc_body = (
+                f"(Không trích xuất được nội dung văn bản từ tệp: {filename}. "
+                "Hãy suy luận tối thiểu từ tên tệp và yêu cầu bổ sung.)"
+            )
 
-    return f"""Bạn là trợ lý nghiệp vụ quản lý văn bản & nhiệm vụ theo nguyên tắc 6 rõ.
-Hôm nay là ngày {today_str}.
-Hãy đọc văn bản chỉ đạo dưới đây và trả về DUY NHẤT một đối tượng JSON hợp lệ (không giải thích thêm, không markdown) theo đúng cấu trúc:
+    return f"""Hôm nay là ngày {today_str}.
+Hãy phân tích văn bản chỉ đạo dưới đây và trả về DUY NHẤT một đối tượng JSON hợp lệ theo đúng cấu trúc:
 {{
   "van_ban": {{
-    "so_ky_hieu": "",
+    "so_ky_hieu": "Số và ký hiệu văn bản, ví dụ 123/UBND-VP (chuỗi rỗng nếu không có)",
     "ngay_ban_hanh": "YYYY-MM-DD hoặc chuỗi rỗng",
     "loai": "một trong: {loai_choices}",
     "chieu": "den | di | noi_bo",
-    "co_quan_ban_hanh": "",
-    "trich_yeu": ""
+    "co_quan_ban_hanh": "Tên cơ quan/đơn vị ban hành văn bản",
+    "trich_yeu": "Trích yếu ngắn gọn, chính xác nội dung văn bản"
   }},
   "nhiem_vu": {{
-    "tieu_de": "Tên ngắn gọn của nhiệm vụ (<= 200 ký tự)",
-    "noi_dung": "Nội dung, yêu cầu chi tiết cần thực hiện",
-    "pham_vi": "Phạm vi thực hiện nếu có",
-    "nguon_giao_viec": "",
+    "tieu_de": "Tên ngắn gọn, rõ hành động của nhiệm vụ (<= 200 ký tự)",
+    "noi_dung": "Tóm tắt đầy đủ nội dung, yêu cầu chỉ đạo cần thực hiện",
+    "pham_vi": "Phạm vi địa bàn, đối tượng, giới hạn thực hiện (nếu có)",
+    "nguon_giao_viec": "Ví dụ: Công văn số..., Kết luận họp ngày... (nếu văn bản không có số ký hiệu rõ)",
     "chu_tri_id": null,
-    "chu_tri_ten": "",
+    "chu_tri_ten": "Họ tên người chủ trì nếu xác định được",
     "phoi_hop_ids": [],
-    "don_vi": "Đơn vị chịu trách nhiệm chính",
+    "phoi_hop_ten": [],
+    "don_vi": "Đơn vị/phòng ban chịu trách nhiệm chính",
     "han_hoan_thanh": "YYYY-MM-DD hoặc chuỗi rỗng",
     "uu_tien": 2,
     "nguoi_giao_id": null,
+    "nguoi_giao_ten": "Người ký/giao nhiệm vụ nếu có",
     "nguoi_duyet_id": null,
-    "quyen_quyet_dinh": "",
+    "nguoi_duyet_ten": "Người duyệt, nghiệm thu nếu có",
+    "quyen_quyet_dinh": "Phạm vi được tự quyết hoặc thẩm quyền báo cáo xin ý kiến",
     "dau_ra": [
-      {{"loai_van_ban": "BC", "mo_ta": "Mô tả sản phẩm/văn bản kết quả yêu cầu", "tieu_chi": "Tiêu chí đạt"}}
+      {{
+        "loai_van_ban": "một trong: {loai_choices}",
+        "mo_ta": "Tên sản phẩm/văn bản kết quả yêu cầu",
+        "tieu_chi": "Tiêu chí đạt, nội dung chính cần có"
+      }}
     ]
+  }},
+  "moc_tien_do": [
+    {{"ten": "Tên mốc tiến độ trung gian (nếu văn bản chia giai đoạn/mốc báo cáo)", "han": "YYYY-MM-DD hoặc rỗng"}}
+  ],
+  "phan_tich": {{
+    "tom_tat": "1–2 câu tóm tắt trọng tâm chỉ đạo cho lãnh đạo nắm nhanh",
+    "luu_y": "Các thông tin còn thiếu trong 6 rõ cần bổ sung thủ công (nếu có)"
   }}
 }}
 
-Quy tắc:
-- uu_tien: 1 (Thấp), 2 (Bình thường), 3 (Cao), 4 (Khẩn).
-- Nếu nhận diện được cán bộ khớp với danh bạ bên dưới thì điền đúng id vào chu_tri_id, phoi_hop_ids, nguoi_giao_id, nguoi_duyet_id. Không đưa chu_tri_id vào phoi_hop_ids.
-- Mọi ngày tháng chuẩn định dạng YYYY-MM-DD.
-- Luôn tạo ít nhất 1 mục trong dau_ra nếu văn bản có yêu cầu báo cáo/kế hoạch/tờ trình/kết quả.
+Quy tắc bắt buộc:
+- Chỉ điền thông tin có căn cứ từ văn bản hoặc yêu cầu bổ sung, KHÔNG bịa số ký hiệu hay ngày tháng không có trong nguồn.
+- uu_tien: 1 (Thấp), 2 (Bình thường), 3 (Cao / Gấp), 4 (Khẩn / Hoả tốc / Thượng khẩn).
+- Nếu nhận diện được cán bộ khớp với danh bạ bên dưới thì điền đúng id số nguyên vào chu_tri_id, phoi_hop_ids, nguoi_giao_id, nguoi_duyet_id. Không đưa chu_tri_id vào phoi_hop_ids.
+- Mọi ngày tháng chuẩn định dạng YYYY-MM-DD. Nếu văn bản ghi "ngày dd tháng mm năm yyyy" hoặc "dd/mm/yyyy" thì quy đổi chính xác sang YYYY-MM-DD.
+- Luôn tạo ít nhất 1 mục trong dau_ra nếu văn bản yêu cầu báo cáo, kế hoạch, tờ trình, dự thảo hoặc kết quả thực hiện.
 
 Danh bạ cán bộ hiện có:
 {can_bo_block}
 
-Tên tệp văn bản chỉ đạo: {filename}
+Tên tệp / Nguồn văn bản: {filename or "(Nhập trực tiếp)"}
 Yêu cầu bổ sung của người dùng: {yeu_cau or "(Không có)"}
 
 Nội dung văn bản chỉ đạo:
@@ -208,45 +559,243 @@ Nội dung văn bản chỉ đạo:
 """
 
 
+def _build_van_ban_prompt(text, filename, has_attachment=False):
+    loai_choices = ", ".join(f"{k} ({v})" for k, v in LoaiVanBan.choices)
+    doc_body = _cat_van_ban_thong_minh(text, 14000)
+    if not doc_body and has_attachment:
+        doc_body = f"(Hãy đọc trực tiếp tệp đính kèm {filename}.)"
+    return f"""Hãy đọc văn bản hành chính dưới đây và trả về DUY NHẤT một JSON hợp lệ:
+{{
+  "van_ban": {{
+    "so_ky_hieu": "",
+    "ngay_ban_hanh": "YYYY-MM-DD hoặc chuỗi rỗng",
+    "loai": "một trong: {loai_choices}",
+    "chieu": "den | di | noi_bo",
+    "co_quan_ban_hanh": "",
+    "trich_yeu": "",
+    "ghi_chu": "Ghi chú ngắn gọn nếu cần (nơi nhận chính, độ khẩn...)"
+  }}
+}}
+Tên tệp: {filename}
+Nội dung văn bản:
+{doc_body}
+"""
+
+
+def _strip_think_blocks(raw_text):
+    return re.sub(r"<think>.*?</think>", "", raw_text, flags=re.S | re.I).strip()
+
+
+def _clean_trailing_commas(s):
+    return re.sub(r",(\s*[}\]])", r"\1", s)
+
+
 def _extract_json_from_text(raw_text):
     if not raw_text:
         return None
-    s = raw_text.strip()
-    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", s, re.S)
-    if fence:
-        s = fence.group(1)
-    else:
-        start = s.find("{")
-        end = s.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            s = s[start : end + 1]
-    try:
-        obj = json.loads(s)
-        return obj if isinstance(obj, dict) else None
-    except json.JSONDecodeError:
+    s = _strip_think_blocks(str(raw_text))
+    if not s:
         return None
 
+    candidates = []
+    for m in re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```", s, re.S | re.I):
+        candidates.append(m.group(1))
+    candidates.append(s)
 
-def _goi_hermes_http(prompt):
-    url = getattr(settings, "HERMES_API_URL", "").strip()
-    if not url:
-        return None, "Chưa cấu hình HERMES_API_URL"
-    model = getattr(settings, "HERMES_MODEL", "hermes") or "hermes"
-    api_key = getattr(settings, "HERMES_API_KEY", "").strip()
-    timeout = getattr(settings, "HERMES_TIMEOUT", 60)
+    decoder = json.JSONDecoder()
+    dicts = []
+    for cand in candidates:
+        for attempt in (cand, _clean_trailing_commas(cand)):
+            try:
+                obj = json.loads(attempt)
+                if isinstance(obj, dict):
+                    dicts.append(obj)
+                    continue
+            except json.JSONDecodeError:
+                pass
+            idx = 0
+            while True:
+                pos = attempt.find("{", idx)
+                if pos == -1:
+                    break
+                try:
+                    obj, end = decoder.raw_decode(attempt, pos)
+                    if isinstance(obj, dict):
+                        dicts.append(obj)
+                    idx = max(end, pos + 1)
+                except json.JSONDecodeError:
+                    idx = pos + 1
 
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": "Chỉ trả về JSON hợp lệ theo schema được yêu cầu."},
-            {"role": "user", "content": prompt},
-        ],
+    for d in dicts:
+        if any(k in d for k in ("nhiem_vu", "van_ban", "ok")):
+            return d
+    return dicts[0] if dicts else None
+
+
+def lay_cau_hinh_llm_hieu_luc(ghi_de=None):
+    """Tổng hợp cấu hình LLM đang có hiệu lực: ghi_de -> CauHinhLLM (DB) -> settings.HERMES_*."""
+    cfg_db = None
+    try:
+        cfg_db = CauHinhLLM.lay()
+    except (DatabaseError, Exception):
+        cfg_db = None
+
+    if ghi_de is not None:
+        provider = (ghi_de.get("nha_cung_cap") or (cfg_db.nha_cung_cap if cfg_db else "gemini")).strip()
+        if provider not in THONG_TIN_NHA_CUNG_CAP:
+            provider = "custom"
+        info = THONG_TIN_NHA_CUNG_CAP[provider]
+        mode = (ghi_de.get("che_do") or (cfg_db.che_do if cfg_db else "auto")).strip().lower()
+        api_url = (ghi_de.get("api_url") or "").strip()
+        model = (ghi_de.get("model") or info["default_model"]).strip() or info["default_model"]
+        if ghi_de.get("xoa_api_key"):
+            api_key = ""
+        elif (ghi_de.get("api_key") or "").strip():
+            api_key = ghi_de["api_key"].strip()
+        else:
+            api_key = cfg_db.lay_api_key() if cfg_db else ""
+        try:
+            timeout = max(5, min(300, int(ghi_de.get("timeout") or 60)))
+        except (TypeError, ValueError):
+            timeout = 60
+        try:
+            temperature = max(0.0, min(1.0, float(ghi_de.get("nhiet_do") if ghi_de.get("nhiet_do") not in (None, "") else 0.1)))
+        except (TypeError, ValueError):
+            temperature = 0.1
+        chi_dan_them = (ghi_de.get("chi_dan_them") or "").strip()
+        return {
+            "source": "override",
+            "active_label": f"Cấu hình thử ({info['label']} · {model})",
+            "mode": mode,
+            "provider": provider,
+            "provider_label": info["label"],
+            "protocol": info["protocol"],
+            "api_url": api_url,
+            "api_key": api_key,
+            "model": model,
+            "timeout": timeout,
+            "temperature": temperature,
+            "chi_dan_them": chi_dan_them,
+            "cli_cmd": getattr(settings, "HERMES_CLI_CMD", "hermes chat -q").strip(),
+        }
+
+    if cfg_db is not None and cfg_db.kich_hoat:
+        if cfg_db.che_do == CauHinhLLM.CheDo.HERMES:
+            hermes_url = getattr(settings, "HERMES_API_URL", "").strip()
+            hermes_model = getattr(settings, "HERMES_MODEL", "hermes") or "hermes"
+            return {
+                "source": "db",
+                "active_label": f"Hermes Agent ({hermes_model})" if hermes_url else "Hermes Agent (.env)",
+                "mode": "http" if hermes_url else "cli",
+                "provider": "custom",
+                "provider_label": "Hermes HTTP",
+                "protocol": "openai",
+                "api_url": hermes_url,
+                "api_key": getattr(settings, "HERMES_API_KEY", "").strip(),
+                "model": hermes_model,
+                "timeout": getattr(settings, "HERMES_TIMEOUT", 60),
+                "temperature": 0.1,
+                "chi_dan_them": cfg_db.chi_dan_them.strip(),
+                "cli_cmd": getattr(settings, "HERMES_CLI_CMD", "hermes chat -q").strip(),
+            }
+        provider = cfg_db.nha_cung_cap if cfg_db.nha_cung_cap in THONG_TIN_NHA_CUNG_CAP else "custom"
+        info = THONG_TIN_NHA_CUNG_CAP[provider]
+        model = (cfg_db.model or info["default_model"]).strip() or info["default_model"]
+        return {
+            "source": "db",
+            "active_label": (
+                "Chỉ phân tích cục bộ"
+                if cfg_db.che_do == CauHinhLLM.CheDo.HEURISTIC
+                else f"{info['label']} ({model})"
+            ),
+            "mode": cfg_db.che_do,
+            "provider": provider,
+            "provider_label": info["label"],
+            "protocol": info["protocol"],
+            "api_url": cfg_db.api_url.strip(),
+            "api_key": cfg_db.lay_api_key(),
+            "model": model,
+            "timeout": cfg_db.timeout or 60,
+            "temperature": cfg_db.nhiet_do if cfg_db.nhiet_do is not None else 0.1,
+            "chi_dan_them": cfg_db.chi_dan_them.strip(),
+            "cli_cmd": getattr(settings, "HERMES_CLI_CMD", "hermes chat -q").strip(),
+        }
+
+    # Tương thích ngược hoàn toàn với biến môi trường HERMES_* khi chưa bật cấu hình DB
+    hermes_mode = getattr(settings, "HERMES_MODE", "auto").strip().lower()
+    hermes_url = getattr(settings, "HERMES_API_URL", "").strip()
+    hermes_model = getattr(settings, "HERMES_MODEL", "hermes") or "hermes"
+    if hermes_mode == "heuristic":
+        label = "Phân tích quy tắc cục bộ"
+    elif hermes_url:
+        label = f"Hermes HTTP ({hermes_model})"
+    else:
+        label = "Tự động (Hermes CLI / Phân tích cục bộ)"
+    return {
+        "source": "env",
+        "active_label": label,
+        "mode": hermes_mode,
+        "provider": "custom",
+        "provider_label": "Hermes HTTP",
+        "protocol": "openai",
+        "api_url": hermes_url,
+        "api_key": getattr(settings, "HERMES_API_KEY", "").strip(),
+        "model": hermes_model,
+        "timeout": getattr(settings, "HERMES_TIMEOUT", 60),
         "temperature": 0.1,
+        "chi_dan_them": "",
+        "cli_cmd": getattr(settings, "HERMES_CLI_CMD", "hermes chat -q").strip(),
     }
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
 
+
+def _endpoint_hieu_luc(cfg):
+    provider = cfg.get("provider") or "custom"
+    info = THONG_TIN_NHA_CUNG_CAP.get(provider, THONG_TIN_NHA_CUNG_CAP["custom"])
+    protocol = cfg.get("protocol") or info["protocol"]
+    raw_url = (cfg.get("api_url") or "").strip()
+    model = (cfg.get("model") or info["default_model"]).strip() or info["default_model"]
+
+    if raw_url:
+        if protocol == "openai":
+            return _chuan_hoa_openai_url(raw_url)
+        if protocol == "gemini" and "{model}" in raw_url:
+            return raw_url.replace("{model}", urllib.parse.quote(model, safe="-._"))
+        return raw_url
+
+    default_url = info["default_url"]
+    if protocol == "gemini" and "{model}" in default_url:
+        return default_url.replace("{model}", urllib.parse.quote(model, safe="-._"))
+    return default_url
+
+
+def _trich_loi_http(exc, api_key=""):
+    msg = f"HTTP {exc.code}"
+    try:
+        raw = exc.read().decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            err = data.get("error")
+            if isinstance(err, dict) and err.get("message"):
+                msg = f"HTTP {exc.code}: {err['message']}"
+            elif isinstance(err, str):
+                msg = f"HTTP {exc.code}: {err}"
+            elif data.get("message"):
+                msg = f"HTTP {exc.code}: {data['message']}"
+            elif data.get("detail"):
+                msg = f"HTTP {exc.code}: {data['detail']}"
+        elif raw.strip():
+            msg = f"HTTP {exc.code}: {raw.strip()[:180]}"
+    except Exception:
+        pass
+    if api_key:
+        msg = msg.replace(api_key, "***")
+    return msg[:260]
+
+
+def _gui_http_json(url, headers, payload, timeout, api_key=""):
+    ok, err = _kiem_tra_url_an_toan(url)
+    if not ok:
+        return None, err, 0
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -256,34 +805,271 @@ def _goi_hermes_http(prompt):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return body, None, 200
+    except urllib.error.HTTPError as exc:
+        return None, _trich_loi_http(exc, api_key=api_key), exc.code
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-        return None, f"Không gọi được Hermes HTTP ({exc})"
+        err_str = str(exc)
+        if api_key:
+            err_str = err_str.replace(api_key, "***")
+        return None, f"Lỗi kết nối API ({err_str})", 0
+
+
+def _goi_openai_compatible(url, cfg, prompt, system_prompt, attachment=None, json_mode=True):
+    model = cfg["model"]
+    api_key = cfg["api_key"]
+    timeout = cfg["timeout"]
+    temperature = cfg["temperature"]
+    headers = {"Content-Type": "application/json", "User-Agent": "QLVB-Harness/2.0"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    use_image = bool(attachment and attachment.get("kind") == "image")
+    if use_image:
+        user_content = [
+            {"type": "text", "text": prompt},
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{attachment['mime_type']};base64,{attachment['data_b64']}"},
+            },
+        ]
+    else:
+        user_content = prompt
+
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+    }
+    if "reasoner" not in model.lower() and not model.lower().startswith("o"):
+        payload["temperature"] = temperature
+    if json_mode and "reasoner" not in model.lower():
+        payload["response_format"] = {"type": "json_object"}
+
+    body, err, status = _gui_http_json(url, headers, payload, timeout, api_key=api_key)
+    if err and status in (400, 422) and ("response_format" in payload or use_image):
+        # Một số endpoint nội bộ (Ollama/vLLM/Hermes) không hỗ trợ response_format hoặc image_url
+        fallback_payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": temperature,
+        }
+        body, err, _ = _gui_http_json(url, headers, fallback_payload, timeout, api_key=api_key)
+    if err:
+        return "", err
 
     content = ""
     if isinstance(body, dict):
         choices = body.get("choices")
         if isinstance(choices, list) and choices:
             msg = choices[0].get("message") or {}
-            content = msg.get("content") or choices[0].get("text") or ""
+            msg_content = msg.get("content")
+            if isinstance(msg_content, list):
+                content = "\n".join(
+                    p.get("text", "") for p in msg_content if isinstance(p, dict) and p.get("text")
+                )
+            else:
+                content = msg_content or choices[0].get("text") or ""
         elif isinstance(body.get("response"), str):
             content = body["response"]
         elif isinstance(body.get("output"), str):
             content = body["output"]
+    return content, None
+
+
+def _goi_gemini(url, cfg, prompt, system_prompt, attachment=None, json_mode=True):
+    api_key = cfg["api_key"]
+    if not api_key:
+        return "", "Chưa nhập API key cho Google Gemini."
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+        "User-Agent": "QLVB-Harness/2.0",
+    }
+    parts = [{"text": prompt}]
+    if attachment and attachment.get("kind") in ("image", "pdf"):
+        parts.append(
+            {
+                "inline_data": {
+                    "mime_type": attachment["mime_type"],
+                    "data": attachment["data_b64"],
+                }
+            }
+        )
+    gen_cfg = {"temperature": cfg["temperature"]}
+    if json_mode:
+        gen_cfg["responseMimeType"] = "application/json"
+
+    payload = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": gen_cfg,
+    }
+    body, err, status = _gui_http_json(url, headers, payload, cfg["timeout"], api_key=api_key)
+    if err and status == 400 and "responseMimeType" in gen_cfg:
+        gen_cfg.pop("responseMimeType", None)
+        body, err, _ = _gui_http_json(url, headers, payload, cfg["timeout"], api_key=api_key)
+    if err:
+        return "", err
+
+    content = ""
+    if isinstance(body, dict):
+        cands = body.get("candidates")
+        if isinstance(cands, list) and cands:
+            c_parts = (cands[0].get("content") or {}).get("parts") or []
+            texts = [
+                p.get("text", "")
+                for p in c_parts
+                if isinstance(p, dict) and p.get("text") and not p.get("thought")
+            ]
+            content = "\n".join(texts)
+    return content, None
+
+
+def _goi_anthropic(url, cfg, prompt, system_prompt, attachment=None):
+    api_key = cfg["api_key"]
+    if not api_key:
+        return "", "Chưa nhập API key cho Anthropic Claude."
+    headers = {
+        "Content-Type": "application/json",
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+        "User-Agent": "QLVB-Harness/2.0",
+    }
+    content_blocks = []
+    if attachment and attachment.get("kind") == "pdf":
+        content_blocks.append(
+            {
+                "type": "document",
+                "source": {
+                    "type": "base64",
+                    "media_type": "application/pdf",
+                    "data": attachment["data_b64"],
+                },
+            }
+        )
+    elif attachment and attachment.get("kind") == "image":
+        content_blocks.append(
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": attachment["mime_type"],
+                    "data": attachment["data_b64"],
+                },
+            }
+        )
+    content_blocks.append({"type": "text", "text": prompt})
+
+    payload = {
+        "model": cfg["model"],
+        "max_tokens": 4096,
+        "temperature": cfg["temperature"],
+        "system": system_prompt,
+        "messages": [{"role": "user", "content": content_blocks}],
+    }
+    body, err, _ = _gui_http_json(url, headers, payload, cfg["timeout"], api_key=api_key)
+    if err:
+        return "", err
+
+    content = ""
+    if isinstance(body, dict) and isinstance(body.get("content"), list):
+        content = "\n".join(
+            b.get("text", "") for b in body["content"] if isinstance(b, dict) and b.get("type") == "text"
+        )
+    return content, None
+
+
+def goi_llm_api(prompt, system_prompt="", config=None, attachment=None, json_mode=True, _allow_repair=True):
+    """Gọi trực tiếp API LLM (OpenAI-compatible, Gemini, Anthropic) và tách JSON kết quả."""
+    cfg = config or lay_cau_hinh_llm_hieu_luc()
+    url = _endpoint_hieu_luc(cfg)
+    if not url:
+        return None, "Chưa cấu hình địa chỉ API (Endpoint)."
+    ok, url_err = _kiem_tra_url_an_toan(url)
+    if not ok:
+        return None, url_err
+
+    provider = cfg.get("provider") or "custom"
+    info = THONG_TIN_NHA_CUNG_CAP.get(provider, THONG_TIN_NHA_CUNG_CAP["custom"])
+    if cfg.get("source") != "env" and info.get("requires_key") and not cfg.get("api_key"):
+        return None, f"Chưa nhập khoá API cho {info['label']}."
+
+    sys_msg = system_prompt or "Chỉ trả về JSON hợp lệ theo schema được yêu cầu."
+    protocol = cfg.get("protocol") or info["protocol"]
+
+    if protocol == "gemini":
+        content, err = _goi_gemini(url, cfg, prompt, sys_msg, attachment=attachment, json_mode=json_mode)
+    elif protocol == "anthropic":
+        content, err = _goi_anthropic(url, cfg, prompt, sys_msg, attachment=attachment)
+    else:
+        content, err = _goi_openai_compatible(
+            url, cfg, prompt, sys_msg, attachment=attachment, json_mode=json_mode
+        )
+
+    if err:
+        if cfg.get("source") == "env" and err.startswith("Lỗi kết nối API"):
+            return None, err.replace("Lỗi kết nối API", "Không gọi được Hermes HTTP", 1)
+        return None, err
 
     parsed = _extract_json_from_text(content)
-    if not parsed:
+    if parsed is not None:
+        return parsed, None
+
+    # Tự phục hồi 1 bước nếu LLM trả về văn bản có nội dung nhưng JSON bị lỗi cú pháp nhẹ
+    if _allow_repair and json_mode and (content or "").strip():
+        repair_prompt = (
+            "Đoạn phản hồi sau không đúng cú pháp JSON. Hãy chuyển đổi và chỉ trả về DUY NHẤT "
+            "đối tượng JSON hợp lệ, không thêm lời giải thích:\n\n" + content.strip()[:8000]
+        )
+        repaired, _ = goi_llm_api(
+            repair_prompt,
+            system_prompt="Chỉ xuất JSON hợp lệ.",
+            config=cfg,
+            attachment=None,
+            json_mode=True,
+            _allow_repair=False,
+        )
+        if repaired is not None:
+            return repaired, None
+
+    if cfg.get("source") == "env":
         return None, "Hermes HTTP trả về nội dung không phải JSON hợp lệ"
-    return parsed, None
+    return None, f"{info['label']} trả về nội dung không phải JSON hợp lệ"
 
 
-def _goi_hermes_cli(prompt):
-    cmd_str = getattr(settings, "HERMES_CLI_CMD", "hermes chat -q").strip()
+def _goi_hermes_http(prompt):
+    """Giữ tương thích ngược cho lệnh kiểm tra và các chỗ gọi Hermes HTTP theo .env."""
+    url = getattr(settings, "HERMES_API_URL", "").strip()
+    if not url:
+        return None, "Chưa cấu hình HERMES_API_URL"
+    cfg = {
+        "source": "env",
+        "provider": "custom",
+        "provider_label": "Hermes HTTP",
+        "protocol": "openai",
+        "api_url": url,
+        "api_key": getattr(settings, "HERMES_API_KEY", "").strip(),
+        "model": getattr(settings, "HERMES_MODEL", "hermes") or "hermes",
+        "timeout": getattr(settings, "HERMES_TIMEOUT", 60),
+        "temperature": 0.1,
+    }
+    return goi_llm_api(prompt, system_prompt="Chỉ trả về JSON hợp lệ theo schema được yêu cầu.", config=cfg, _allow_repair=False)
+
+
+def _goi_hermes_cli(prompt, cmd_override=None, timeout_override=None):
+    cmd_str = (cmd_override if cmd_override is not None else getattr(settings, "HERMES_CLI_CMD", "hermes chat -q")).strip()
     if not cmd_str:
         return None, "Chưa cấu hình HERMES_CLI_CMD"
     parts = shlex.split(cmd_str)
     if not parts or not shutil.which(parts[0]):
         return None, f"Không tìm thấy lệnh Hermes CLI ({parts[0] if parts else ''})"
-    timeout = getattr(settings, "HERMES_TIMEOUT", 60)
+    timeout = timeout_override or getattr(settings, "HERMES_TIMEOUT", 60)
 
     try:
         res = subprocess.run(
@@ -308,24 +1094,103 @@ def _goi_hermes_cli(prompt):
     return parsed, None
 
 
-def _tim_can_bo_theo_ten(ten, ds_can_bo):
+def kiem_tra_ket_noi_llm(ghi_de=None):
+    """Kiểm tra kết nối trực tiếp tới API LLM hoặc Hermes HTTP."""
+    cfg = lay_cau_hinh_llm_hieu_luc(ghi_de=ghi_de)
+    url = _endpoint_hieu_luc(cfg)
+    note = ""
+    if "://localhost" in url or "://127.0.0.1" in url:
+        note = "Lưu ý: trong container Docker, localhost là chính container; dịch vụ chạy trên máy chủ hãy dùng host.docker.internal."
+    if cfg["mode"] == "heuristic":
+        return {
+            "ok": False,
+            "error": "Đang ở chế độ chỉ phân tích quy tắc cục bộ (không gọi API LLM).",
+            "provider": cfg["provider_label"],
+            "model": cfg["model"],
+            "latency_ms": 0,
+            "note": note,
+        }
+
+    t0 = time.monotonic()
+    kq, err = goi_llm_api(
+        'Trả về đúng JSON sau, không thêm gì khác: {"ok": true}',
+        system_prompt="Chỉ trả về JSON hợp lệ.",
+        config=cfg,
+        _allow_repair=False,
+    )
+    ms = int((time.monotonic() - t0) * 1000)
+    if err:
+        return {
+            "ok": False,
+            "error": err,
+            "provider": cfg["provider_label"],
+            "model": cfg["model"],
+            "latency_ms": ms,
+            "note": note,
+        }
+    return {
+        "ok": True,
+        "provider": cfg["provider_label"],
+        "model": cfg["model"],
+        "latency_ms": ms,
+        "response": kq,
+        "note": note,
+    }
+
+
+def _tim_can_bo_theo_ten(ten, ds_can_bo, don_vi_goi_y=""):
     if not ten:
         return None
-    q = ten.strip().lower()
-    for cb in ds_can_bo:
-        if cb.ho_ten.strip().lower() == q:
-            return cb
-    for cb in ds_can_bo:
-        if q in cb.ho_ten.strip().lower() or cb.ho_ten.strip().lower() in q:
-            return cb
+    q = _chuan_hoa_ten(ten)
+    if not q:
+        return None
+    dv_q = _bo_dau(don_vi_goi_y).lower().strip()
+
+    # 1. Khớp chính xác không dấu
+    exact = [cb for cb in ds_can_bo if _chuan_hoa_ten(cb.ho_ten) == q]
+    if len(exact) == 1:
+        return exact[0]
+    if exact:
+        if dv_q:
+            for cb in exact:
+                if dv_q in _bo_dau(cb.don_vi).lower():
+                    return cb
+        return exact[0]
+
+    # 2. Khớp chứa chuỗi không dấu
+    partial = [
+        cb
+        for cb in ds_can_bo
+        if _chuan_hoa_ten(cb.ho_ten) and (q in _chuan_hoa_ten(cb.ho_ten) or _chuan_hoa_ten(cb.ho_ten) in q)
+    ]
+    if len(partial) == 1:
+        return partial[0]
+    if partial:
+        if dv_q:
+            for cb in partial:
+                if dv_q in _bo_dau(cb.don_vi).lower():
+                    return cb
+        return partial[0]
+
+    # 3. Khớp theo chức vụ + đơn vị khi là duy nhất
+    by_role = [
+        cb
+        for cb in ds_can_bo
+        if cb.chuc_vu
+        and _bo_dau(cb.chuc_vu).lower() in q
+        and (not cb.don_vi or _bo_dau(cb.don_vi).lower() in q or (dv_q and _bo_dau(cb.don_vi).lower() in dv_q))
+    ]
+    if len(by_role) == 1:
+        return by_role[0]
     return None
 
 
 def _trich_xuat_quy_tac(text, filename, yeu_cau, ds_can_bo):
-    """Phân tích dự phòng theo mẫu văn bản hành chính Việt Nam khi chưa cấu hình Hermes."""
+    """Phân tích dự phòng theo mẫu văn bản hành chính Việt Nam khi không dùng API LLM."""
     combined = "\n".join(x for x in (text, yeu_cau) if x).strip()
     lower = combined.lower()
-    stem = os.path.splitext(os.path.basename(filename))[0].replace("_", " ").replace("-", " ").strip()
+    lower_nodau = _bo_dau(combined).lower()
+    stem = os.path.splitext(os.path.basename(filename or "van-ban"))[0].replace("_", " ").replace("-", " ").strip()
 
     # Số, ký hiệu
     so_kh = ""
@@ -338,6 +1203,21 @@ def _trich_xuat_quy_tac(text, filename, yeu_cau, ds_can_bo):
     m_ngay = re.search(r"ngày\s+(\d{1,2})\s+tháng\s+(\d{1,2})\s+năm\s+(\d{4})", combined, re.I)
     if m_ngay:
         ngay_bh = _parse_date_str(f"{m_ngay.group(1)}/{m_ngay.group(2)}/{m_ngay.group(3)}")
+
+    # Cơ quan ban hành (thường ở dòng đầu trước "Số:")
+    co_quan = ""
+    for ln in combined.splitlines()[:8]:
+        s_ln = ln.strip()
+        if not s_ln:
+            continue
+        if any(
+            k in s_ln.upper()
+            for k in ("CỘNG HÒA XÃ HỘI", "ĐỘC LẬP", "SỐ:", "SỐ :", "V/V", "KÍNH GỬI")
+        ):
+            continue
+        if re.match(r"^(UBND|ỦY BAN|SỞ |BỘ |PHÒNG |BAN |VĂN PHÒNG|CHI CỤC|CỤC |TRUNG TÂM|HUYỆN ỦY|THÀNH ỦY|TỈNH ỦY)", s_ln, re.I):
+            co_quan = s_ln.split("|")[0].strip()[:200]
+            break
 
     # Loại văn bản
     loai = LoaiVanBan.CONG_VAN
@@ -367,12 +1247,20 @@ def _trich_xuat_quy_tac(text, filename, yeu_cau, ds_can_bo):
     # Hạn hoàn thành
     han = ""
     m_han = re.search(
-        r"(?:trước ngày|chậm nhất(?:\s+ngày)?|hạn(?:\s+hoàn\s+thành)?|thời\s+hạn)\s*[:.]?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})",
+        r"(?:trước ngày|chậm nhất(?:\s+ngày)?|hạn(?:\s+hoàn\s+thành)?|thời\s+hạn|hoàn\s+thành\s+trước)\s*[:.]?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})",
         combined,
         re.I,
     )
     if m_han:
         han = _parse_date_str(m_han.group(1))
+    else:
+        m_han_txt = re.search(
+            r"(?:trước ngày|chậm nhất(?:\s+ngày)?|hạn(?:\s+hoàn\s+thành)?)\s+(\d{1,2})\s+tháng\s+(\d{1,2})\s+năm\s+(\d{4})",
+            combined,
+            re.I,
+        )
+        if m_han_txt:
+            han = _parse_date_str(f"{m_han_txt.group(1)}/{m_han_txt.group(2)}/{m_han_txt.group(3)}")
 
     # Mức ưu tiên
     uu_tien = 2
@@ -383,37 +1271,54 @@ def _trich_xuat_quy_tac(text, filename, yeu_cau, ds_can_bo):
 
     # Khớp cán bộ và đơn vị
     chu_tri_id = None
+    phoi_hop_ids = []
+    nguoi_giao_id = None
     don_vi = ""
+
     for cb in ds_can_bo:
-        if cb.ho_ten and cb.ho_ten.lower() in lower:
-            chu_tri_id = cb.pk
-            if cb.don_vi:
-                don_vi = cb.don_vi
+        ten_nd = _bo_dau(cb.ho_ten).lower()
+        if ten_nd and ten_nd in lower_nodau:
+            if chu_tri_id is None:
+                chu_tri_id = cb.pk
+                if cb.don_vi:
+                    don_vi = cb.don_vi
+            elif cb.pk != chu_tri_id:
+                phoi_hop_ids.append(cb.pk)
+
+    # Kiểm tra phần cuối văn bản (chữ ký người giao)
+    tail_nodau = _bo_dau("\n".join(combined.splitlines()[-12:])).lower()
+    for cb in ds_can_bo:
+        ten_nd = _bo_dau(cb.ho_ten).lower()
+        if ten_nd and ten_nd in tail_nodau and cb.pk != chu_tri_id:
+            nguoi_giao_id = cb.pk
+            if cb.pk in phoi_hop_ids:
+                phoi_hop_ids.remove(cb.pk)
             break
+
     if not don_vi:
         for cb in ds_can_bo:
-            if cb.don_vi and cb.don_vi.lower() in lower:
+            if cb.don_vi and _bo_dau(cb.don_vi).lower() in lower_nodau:
                 don_vi = cb.don_vi
                 break
 
     # Đầu ra gợi ý
     dr_loai = LoaiVanBan.BAO_CAO
     dr_mo_ta = f"Báo cáo kết quả thực hiện {so_kh}".strip() if so_kh else "Báo cáo kết quả thực hiện"
-    if "kế hoạch" in lower and "xây dựng kế hoạch" in lower:
+    if "kế hoạch" in lower and ("xây dựng kế hoạch" in lower or "lập kế hoạch" in lower):
         dr_loai = LoaiVanBan.KE_HOACH
         dr_mo_ta = "Dự thảo kế hoạch triển khai"
     elif "tờ trình" in lower:
         dr_loai = LoaiVanBan.TO_TRINH
         dr_mo_ta = "Tờ trình đề xuất phương án"
 
-    noi_dung = (text or yeu_cau or trich_yeu).strip()[:1500]
+    noi_dung = (text or yeu_cau or trich_yeu).strip()[:2000]
     return {
         "van_ban": {
             "so_ky_hieu": so_kh,
             "ngay_ban_hanh": ngay_bh,
             "loai": loai,
             "chieu": VanBan.Chieu.DEN,
-            "co_quan_ban_hanh": "",
+            "co_quan_ban_hanh": co_quan,
             "trich_yeu": trich_yeu,
         },
         "nhiem_vu": {
@@ -422,31 +1327,50 @@ def _trich_xuat_quy_tac(text, filename, yeu_cau, ds_can_bo):
             "pham_vi": "",
             "nguon_giao_viec": "",
             "chu_tri_id": chu_tri_id,
-            "phoi_hop_ids": [],
+            "phoi_hop_ids": phoi_hop_ids,
             "don_vi": don_vi,
             "han_hoan_thanh": han,
             "uu_tien": uu_tien,
-            "nguoi_giao_id": None,
+            "nguoi_giao_id": nguoi_giao_id,
             "nguoi_duyet_id": None,
             "quyen_quyet_dinh": "",
             "dau_ra": [{"loai_van_ban": dr_loai, "mo_ta": dr_mo_ta, "tieu_chi": ""}],
         },
+        "moc_tien_do": [],
+        "phan_tich": {
+            "tom_tat": f"Phân tích sơ bộ từ văn bản {so_kh or stem}.".strip(),
+            "luu_y": "Kiểm tra lại người chủ trì, thẩm quyền giao/duyệt và tiêu chí đầu ra trước khi lưu.",
+        },
     }
 
 
-def chuan_hoa_ket_qua(raw, filename, ds_can_bo):
-    """Chuẩn hoá và kiểm tra ràng buộc 6 rõ trên kết quả JSON từ Hermes/LLM."""
+def _danh_gia_6_ro_tu_ket_qua(nv, has_dau_vao=True):
+    return [
+        {"nhom": "Rõ việc", "dat": bool(nv["noi_dung"]) and (has_dau_vao or bool(nv["nguon_giao_viec"]))},
+        {"nhom": "Rõ người", "dat": bool(nv["chu_tri_id"])},
+        {"nhom": "Rõ thời gian", "dat": bool(nv["han_hoan_thanh"])},
+        {"nhom": "Rõ trách nhiệm", "dat": bool(nv["don_vi"])},
+        {"nhom": "Rõ sản phẩm", "dat": bool(nv["dau_ra"])},
+        {"nhom": "Rõ thẩm quyền", "dat": bool(nv["nguoi_giao_id"] and nv["nguoi_duyet_id"])},
+    ]
+
+
+def chuan_hoa_ket_qua(raw, filename, ds_can_bo, has_dau_vao=True):
+    """Chuẩn hoá và kiểm tra ràng buộc 6 rõ trên kết quả JSON từ LLM."""
     valid_loai = set(LoaiVanBan.values)
     valid_chieu = set(VanBan.Chieu.values)
     cb_by_id = {cb.pk: cb for cb in ds_can_bo}
 
     vb_raw = raw.get("van_ban") if isinstance(raw.get("van_ban"), dict) else {}
     nv_raw = raw.get("nhiem_vu") if isinstance(raw.get("nhiem_vu"), dict) else {}
+    pt_raw = raw.get("phan_tich") if isinstance(raw.get("phan_tich"), dict) else {}
 
-    stem = os.path.splitext(os.path.basename(filename))[0].replace("_", " ").replace("-", " ").strip()
+    stem = os.path.splitext(os.path.basename(filename or "van-ban"))[0].replace("_", " ").replace("-", " ").strip()
     vb_loai = vb_raw.get("loai") if vb_raw.get("loai") in valid_loai else LoaiVanBan.CONG_VAN
     vb_chieu = vb_raw.get("chieu") if vb_raw.get("chieu") in valid_chieu else VanBan.Chieu.DEN
     vb_trich_yeu = str(vb_raw.get("trich_yeu") or nv_raw.get("tieu_de") or stem or "Văn bản chỉ đạo").strip()
+
+    don_vi_goi_y = str(nv_raw.get("don_vi") or "").strip()[:200]
 
     def _resolve_cb_id(id_val, name_val=""):
         try:
@@ -455,7 +1379,7 @@ def chuan_hoa_ket_qua(raw, filename, ds_can_bo):
             pk = None
         if pk in cb_by_id:
             return pk
-        cb = _tim_can_bo_theo_ten(name_val, ds_can_bo)
+        cb = _tim_can_bo_theo_ten(name_val, ds_can_bo, don_vi_goi_y=don_vi_goi_y)
         return cb.pk if cb else None
 
     chu_tri_id = _resolve_cb_id(nv_raw.get("chu_tri_id"), nv_raw.get("chu_tri_ten", ""))
@@ -470,7 +1394,16 @@ def chuan_hoa_ket_qua(raw, filename, ds_can_bo):
             if pk and pk != chu_tri_id and pk not in phoi_hop_ids:
                 phoi_hop_ids.append(pk)
 
-    don_vi = str(nv_raw.get("don_vi") or "").strip()[:200]
+    raw_ph_ten = nv_raw.get("phoi_hop_ten")
+    if isinstance(raw_ph_ten, str):
+        raw_ph_ten = [x.strip() for x in re.split(r"[;,\n]+", raw_ph_ten) if x.strip()]
+    if isinstance(raw_ph_ten, list):
+        for ten_ph in raw_ph_ten:
+            pk = _resolve_cb_id(None, str(ten_ph))
+            if pk and pk != chu_tri_id and pk not in phoi_hop_ids:
+                phoi_hop_ids.append(pk)
+
+    don_vi = don_vi_goi_y
     if not don_vi and chu_tri_id and cb_by_id[chu_tri_id].don_vi:
         don_vi = cb_by_id[chu_tri_id].don_vi
 
@@ -493,6 +1426,39 @@ def chuan_hoa_ket_qua(raw, filename, ds_can_bo):
             tieu_chi = str(item.get("tieu_chi") or "").strip()
             dau_ra.append({"loai_van_ban": loai_dr, "mo_ta": mo_ta, "tieu_chi": tieu_chi})
 
+    moc_tien_do = []
+    raw_moc = raw.get("moc_tien_do")
+    if not isinstance(raw_moc, list):
+        raw_moc = nv_raw.get("moc_tien_do")
+    if isinstance(raw_moc, list):
+        for item in raw_moc[:10]:
+            if isinstance(item, dict):
+                ten_m = str(item.get("ten") or "").strip()[:300]
+                han_m = _parse_date_str(item.get("han"))
+            elif isinstance(item, str):
+                ten_m = item.strip()[:300]
+                han_m = ""
+            else:
+                continue
+            if ten_m:
+                moc_tien_do.append({"ten": ten_m, "han": han_m})
+
+    nhiem_vu_out = {
+        "tieu_de": str(nv_raw.get("tieu_de") or vb_trich_yeu).strip()[:300],
+        "noi_dung": str(nv_raw.get("noi_dung") or "").strip(),
+        "pham_vi": str(nv_raw.get("pham_vi") or "").strip(),
+        "nguon_giao_viec": str(nv_raw.get("nguon_giao_viec") or "").strip()[:300],
+        "chu_tri_id": chu_tri_id,
+        "phoi_hop_ids": phoi_hop_ids,
+        "don_vi": don_vi,
+        "han_hoan_thanh": _parse_date_str(nv_raw.get("han_hoan_thanh")),
+        "uu_tien": uu_tien,
+        "nguoi_giao_id": nguoi_giao_id,
+        "nguoi_duyet_id": nguoi_duyet_id,
+        "quyen_quyet_dinh": str(nv_raw.get("quyen_quyet_dinh") or "").strip(),
+        "dau_ra": dau_ra,
+    }
+
     return {
         "van_ban": {
             "so_ky_hieu": str(vb_raw.get("so_ky_hieu") or "").strip()[:100],
@@ -501,69 +1467,150 @@ def chuan_hoa_ket_qua(raw, filename, ds_can_bo):
             "chieu": vb_chieu,
             "co_quan_ban_hanh": str(vb_raw.get("co_quan_ban_hanh") or "").strip()[:255],
             "trich_yeu": vb_trich_yeu,
+            "ghi_chu": str(vb_raw.get("ghi_chu") or "").strip()[:500],
         },
-        "nhiem_vu": {
-            "tieu_de": str(nv_raw.get("tieu_de") or vb_trich_yeu).strip()[:300],
-            "noi_dung": str(nv_raw.get("noi_dung") or "").strip(),
-            "pham_vi": str(nv_raw.get("pham_vi") or "").strip(),
-            "nguon_giao_viec": str(nv_raw.get("nguon_giao_viec") or "").strip()[:300],
-            "chu_tri_id": chu_tri_id,
-            "phoi_hop_ids": phoi_hop_ids,
-            "don_vi": don_vi,
-            "han_hoan_thanh": _parse_date_str(nv_raw.get("han_hoan_thanh")),
-            "uu_tien": uu_tien,
-            "nguoi_giao_id": nguoi_giao_id,
-            "nguoi_duyet_id": nguoi_duyet_id,
-            "quyen_quyet_dinh": str(nv_raw.get("quyen_quyet_dinh") or "").strip(),
-            "dau_ra": dau_ra,
+        "nhiem_vu": nhiem_vu_out,
+        "moc_tien_do": moc_tien_do,
+        "phan_tich": {
+            "tom_tat": str(pt_raw.get("tom_tat") or "").strip()[:500],
+            "luu_y": str(pt_raw.get("luu_y") or "").strip()[:500],
         },
+        "danh_gia_6_ro": _danh_gia_6_ro_tu_ket_qua(nhiem_vu_out, has_dau_vao=has_dau_vao),
     }
 
 
-def trich_xuat_nhiem_vu_tu_tep(uploaded_file, yeu_cau=""):
-    """Chạy Harness trích xuất: đọc tệp -> gọi Hermes HTTP/CLI (hoặc phân tích cục bộ) -> chuẩn hoá 6 rõ."""
+def trich_xuat_nhiem_vu_tu_tep(
+    uploaded_file=None,
+    yeu_cau="",
+    text_input="",
+    filename="",
+    ghi_de_llm=None,
+    has_dau_vao=True,
+):
+    """Chạy Harness trích xuất: đọc tệp/văn bản -> gọi LLM trực tiếp hoặc Hermes -> chuẩn hoá 6 rõ."""
+    t0 = time.monotonic()
     ds_can_bo = list(CanBo.objects.filter(con_cong_tac=True))
-    filename = os.path.basename(uploaded_file.name)
-    text = trich_xuat_van_ban_tho(uploaded_file, filename)
-    uploaded_file.seek(0)
+    ten_tep = os.path.basename(filename or (uploaded_file.name if uploaded_file else "") or "van-ban.txt")
 
-    mode = getattr(settings, "HERMES_MODE", "auto").strip().lower()
-    prompt = _build_prompt(text, filename, yeu_cau, ds_can_bo)
+    text_from_file = ""
+    attachment = None
+    if uploaded_file is not None:
+        text_from_file = trich_xuat_van_ban_tho(uploaded_file, ten_tep)
+        attachment = _chuan_bi_dinh_kem(uploaded_file, ten_tep, text_from_file)
+        try:
+            uploaded_file.seek(0)
+        except OSError:
+            pass
+
+    text = "\n\n".join(p for p in (text_from_file.strip(), (text_input or "").strip()) if p).strip()
+
+    cfg = lay_cau_hinh_llm_hieu_luc(ghi_de=ghi_de_llm)
+    mode = cfg["mode"]
+    sys_prompt = _build_system_prompt(cfg.get("chi_dan_them", ""))
+    prompt = _build_prompt(text, ten_tep, yeu_cau, ds_can_bo, has_attachment=bool(attachment))
 
     raw = None
     engine = ""
     warnings = []
+    api_failed = False
 
-    if mode in ("http", "auto") and getattr(settings, "HERMES_API_URL", "").strip():
-        raw, err = _goi_hermes_http(prompt)
-        if raw is not None:
-            engine = f"Hermes HTTP ({getattr(settings, 'HERMES_MODEL', 'hermes')})"
-        elif err:
-            warnings.append(err)
+    if mode in ("api", "http", "auto"):
+        url_hieu_luc = _endpoint_hieu_luc(cfg)
+        should_call_http = bool(url_hieu_luc) and (
+            cfg["source"] != "env" or bool(cfg.get("api_url"))
+        )
+        if should_call_http:
+            raw, err = goi_llm_api(prompt, system_prompt=sys_prompt, config=cfg, attachment=attachment)
+            if raw is not None:
+                if cfg["source"] == "env":
+                    engine = f"Hermes HTTP ({cfg['model']})"
+                else:
+                    engine = f"{cfg['provider_label']} ({cfg['model']})"
+            elif err:
+                warnings.append(err)
+                if mode == "api":
+                    api_failed = True
+        elif mode == "api":
+            warnings.append("Chưa cấu hình đầy đủ Endpoint/API key cho chế độ API trực tiếp.")
+            api_failed = True
 
-    if raw is None and mode in ("cli", "auto"):
-        cmd_str = getattr(settings, "HERMES_CLI_CMD", "hermes chat -q").strip()
+    if raw is None and not api_failed and mode in ("cli", "auto"):
+        cmd_str = cfg.get("cli_cmd") or ""
         parts = shlex.split(cmd_str) if cmd_str else []
         if parts and (mode == "cli" or shutil.which(parts[0])):
-            raw, err = _goi_hermes_cli(prompt)
+            raw, err = _goi_hermes_cli(prompt, cmd_override=cmd_str, timeout_override=cfg.get("timeout"))
             if raw is not None:
                 engine = "Hermes CLI"
             elif err:
                 warnings.append(err)
 
     if raw is None:
-        raw = _trich_xuat_quy_tac(text, filename, yeu_cau, ds_can_bo)
-        engine = "Phân tích cục bộ (chưa cấu hình Hermes)"
-        if not text:
+        raw = _trich_xuat_quy_tac(text, ten_tep, yeu_cau, ds_can_bo)
+        engine = "Phân tích cục bộ" if cfg["source"] != "env" else "Phân tích cục bộ (chưa cấu hình Hermes)"
+        if not text and not attachment:
             warnings.append(
                 "Chưa đọc được chữ từ tệp (có thể là PDF scan hoặc ảnh). "
-                "Cấu hình HERMES_API_URL hoặc HERMES_CLI_CMD để trích xuất sâu hơn."
+                "Cấu hình API LLM (Gemini/Claude/OpenAI) trong Quản trị → Cấu hình AI để trích xuất trực tiếp."
             )
 
-    data = chuan_hoa_ket_qua(raw, filename, ds_can_bo)
+    data = chuan_hoa_ket_qua(raw, ten_tep, ds_can_bo, has_dau_vao=has_dau_vao)
+    return {
+        "engine": engine,
+        "warning": "; ".join(warnings),
+        "api_failed": api_failed,
+        "thoi_gian_giay": round(time.monotonic() - t0, 2),
+        "van_ban": data["van_ban"],
+        "nhiem_vu": data["nhiem_vu"],
+        "moc_tien_do": data["moc_tien_do"],
+        "phan_tich": data["phan_tich"],
+        "danh_gia_6_ro": data["danh_gia_6_ro"],
+    }
+
+
+def trich_xuat_thong_tin_van_ban(uploaded_file):
+    """Trích xuất metadata cho biểu mẫu Văn bản mới (không tạo bản ghi CSDL)."""
+    ten_tep = os.path.basename(uploaded_file.name)
+    text = trich_xuat_van_ban_tho(uploaded_file, ten_tep)
+    attachment = _chuan_bi_dinh_kem(uploaded_file, ten_tep, text)
+    try:
+        uploaded_file.seek(0)
+    except OSError:
+        pass
+
+    cfg = lay_cau_hinh_llm_hieu_luc()
+    mode = cfg["mode"]
+    raw = None
+    engine = ""
+    warnings = []
+
+    if mode in ("api", "http", "auto"):
+        url_hieu_luc = _endpoint_hieu_luc(cfg)
+        if url_hieu_luc and (cfg["source"] != "env" or bool(cfg.get("api_url"))):
+            prompt = _build_van_ban_prompt(text, ten_tep, has_attachment=bool(attachment))
+            raw, err = goi_llm_api(
+                prompt,
+                system_prompt=_build_system_prompt(cfg.get("chi_dan_them", "")),
+                config=cfg,
+                attachment=attachment,
+            )
+            if raw is not None:
+                engine = (
+                    f"Hermes HTTP ({cfg['model']})"
+                    if cfg["source"] == "env"
+                    else f"{cfg['provider_label']} ({cfg['model']})"
+                )
+            elif err:
+                warnings.append(err)
+
+    if raw is None:
+        raw = _trich_xuat_quy_tac(text, ten_tep, "", [])
+        engine = "Phân tích cục bộ"
+        if not text and not attachment:
+            warnings.append("Chưa đọc được chữ từ tệp (có thể là PDF scan hoặc ảnh).")
+
+    data = chuan_hoa_ket_qua(raw, ten_tep, [])
     return {
         "engine": engine,
         "warning": "; ".join(warnings),
         "van_ban": data["van_ban"],
-        "nhiem_vu": data["nhiem_vu"],
     }

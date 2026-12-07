@@ -8,29 +8,66 @@
 {% if tao_moi %}
 <section class="ai-import-card" id="ai-import-card" data-extract-url="{% url 'nv_trich_xuat_ai' %}">
   <div class="ai-import-head">
-    <strong>Tạo nhanh từ văn bản chỉ đạo (Hermes / LLM)</strong>
-    <span class="badge tt-dang_th">Tự động điền 6 rõ</span>
+    <strong>Tạo nhanh từ văn bản chỉ đạo (AI Harness)</strong>
+    <span class="badge tt-dang_th">{{ llm_cfg.active_label }}</span>
+    {% if user.is_staff %}<a class="small ai-cfg-link" href="{% url 'qt_llm' %}">Cấu hình AI</a>{% endif %}
   </div>
-  <p class="small muted">Chỉ cần tải lên 1 tệp văn bản chỉ đạo (PDF, DOCX, ảnh…). Hệ thống sẽ tự động lưu Văn bản đầu vào và điền sẵn các trường bên dưới để bạn kiểm tra rồi bấm <b>Lưu</b>.</p>
+  <p class="small muted">Chọn tệp văn bản chỉ đạo (PDF, DOCX, ODT, XLSX, ảnh…), chọn văn bản đã có hoặc dán nội dung chỉ đạo để hệ thống tự điền 6 rõ và gợi ý mốc tiến độ.</p>
+
+  <div class="ai-mode-tabs" role="tablist" aria-label="Nguồn văn bản phân tích">
+    <button type="button" class="ai-mode-btn active" data-ai-mode="file">Tải tệp chỉ đạo</button>
+    <button type="button" class="ai-mode-btn" data-ai-mode="existing">Từ văn bản đã lưu</button>
+    <button type="button" class="ai-mode-btn" data-ai-mode="text">Dán nội dung chỉ đạo</button>
+  </div>
+
   <div class="ai-import-controls">
+    <div class="ai-source-panel" data-ai-panel="file">
+      <label class="field">
+        <span>Tệp văn bản chỉ đạo</span>
+        <input type="file" id="ai-doc-file" accept=".pdf,.doc,.docx,.odt,.xlsx,.png,.jpg,.jpeg,.txt,.md">
+      </label>
+    </div>
+    <div class="ai-source-panel hidden" data-ai-panel="existing">
+      <label class="field">
+        <span>Chọn văn bản đầu vào có sẵn</span>
+        <select id="ai-existing-vb">
+          <option value="">— Chọn văn bản —</option>
+          {% for vb in van_ban_chon %}<option value="{{ vb.pk }}">{{ vb }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="ai-source-panel hidden" data-ai-panel="text">
+      <label class="field">
+        <span>Nội dung chỉ đạo / kết luận cuộc họp</span>
+        <textarea id="ai-doc-text" rows="3" placeholder="Dán nội dung chỉ đạo, email hoặc kết luận họp…"></textarea>
+      </label>
+    </div>
+
     <label class="field">
-      <span>Tệp văn bản chỉ đạo</span>
-      <input type="file" id="ai-doc-file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.txt">
-    </label>
-    <label class="field">
-      <span>Yêu cầu bổ sung cho Hermes/LLM (tuỳ chọn)</span>
+      <span>Yêu cầu bổ sung cho AI (tuỳ chọn)</span>
       <input type="text" id="ai-doc-note" placeholder="Ví dụ: giao Phòng Kế hoạch chủ trì, hoàn thành trước 20/12…">
     </label>
   </div>
+
   <div class="ai-import-actions">
     <button type="button" class="btn primary" id="ai-extract-btn">Phân tích &amp; Điền tự động</button>
     <div id="ai-extract-status" class="ai-extract-status small muted" aria-live="polite"></div>
+  </div>
+
+  <div id="ai-result-panel" class="ai-result-panel hidden">
+    <div class="ro6-pills" id="ai-ro6-pills"></div>
+    <div id="ai-summary-text" class="small"></div>
+    <div id="ai-moc-wrap" class="ai-moc-wrap hidden">
+      <div class="label">Mốc tiến độ gợi ý (tự tạo khi bấm Lưu)</div>
+      <ul id="ai-moc-list" class="ai-moc-list"></ul>
+    </div>
   </div>
 </section>
 {% endif %}
 
 <form method="post" class="form" id="nv-form">
   {% csrf_token %}
+  {% if tao_moi %}<input type="hidden" name="moc_json" id="ai-moc-json">{% endif %}
   {% if form.non_field_errors %}<div class="error">{{ form.non_field_errors }}</div>{% endif %}
 
   <fieldset><legend>Rõ việc</legend>
@@ -57,7 +94,7 @@
       {% include "core/_field.html" with f=form.han_hoan_thanh %}
       {% include "core/_field.html" with f=form.uu_tien %}
     </div>
-    <p class="small muted">Mốc tiến độ thêm trong màn hình chi tiết.</p>
+    <p class="small muted">Mốc tiến độ thêm trong màn hình chi tiết (hoặc tự tạo từ gợi ý AI khi tạo mới).</p>
   </fieldset>
 
   <fieldset><legend>Rõ thẩm quyền</legend>
