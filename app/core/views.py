@@ -403,12 +403,15 @@ def nhiem_vu_trich_xuat_ai(request):
             "ok": True,
             "engine": kq["engine"],
             "warning": kq["warning"],
+            "phuong_thuc_gui": kq.get("phuong_thuc_gui", ""),
+            "nhan_phuong_thuc": kq.get("nhan_phuong_thuc", ""),
             "thoi_gian_giay": kq["thoi_gian_giay"],
             "van_ban": _van_ban_json(vb_obj) if vb_obj is not None else None,
             "nhiem_vu": kq["nhiem_vu"],
             "moc_tien_do": kq["moc_tien_do"],
             "phan_tich": kq["phan_tich"],
             "danh_gia_6_ro": kq["danh_gia_6_ro"],
+            "goi_y_chua_khop": kq.get("goi_y_chua_khop", {}),
         }
     )
 
@@ -678,11 +681,19 @@ def van_ban_trich_xuat_ai(request):
     if err_file:
         return JsonResponse({"ok": False, "error": err_file}, status=400)
     kq = trich_xuat_thong_tin_van_ban(uploaded)
+    if kq.get("api_failed"):
+        return JsonResponse(
+            {"ok": False, "error": kq["warning"] or "Không gọi được API LLM đã cấu hình."},
+            status=502,
+        )
     return JsonResponse(
         {
             "ok": True,
             "engine": kq["engine"],
             "warning": kq["warning"],
+            "phuong_thuc_gui": kq.get("phuong_thuc_gui", ""),
+            "nhan_phuong_thuc": kq.get("nhan_phuong_thuc", ""),
+            "thoi_gian_giay": kq.get("thoi_gian_giay", 0),
             "van_ban": kq["van_ban"],
         }
     )

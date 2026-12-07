@@ -21,7 +21,7 @@
         <button type="button" class="llm-provider-card{% if form.nha_cung_cap.value == code %} active{% endif %}" data-provider-card="{{ code }}">
           <strong>{{ info.label }}</strong>
           <span class="small muted">
-            {% if info.supports_pdf %}PDF scan &amp; Ảnh{% elif info.supports_image %}Văn bản &amp; Ảnh{% else %}Văn bản{% endif %}
+            {% if info.supports_pdf %}PDF &amp; Ảnh{% elif info.supports_image %}Văn bản &amp; Ảnh{% else %}Văn bản{% endif %}
           </span>
         </button>
       {% endfor %}

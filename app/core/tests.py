@@ -1,6 +1,7 @@
 import io
 import json
 import tempfile
+import urllib.error
 import zipfile
 from datetime import timedelta
 from pathlib import Path
@@ -14,7 +15,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .ai_extract import _extract_json_from_text, _kiem_tra_url_an_toan, _tim_can_bo_theo_ten
+from .ai_extract import _extract_json_from_text, _kiem_tra_url_an_toan, _tim_can_bo_theo_ten, chuan_hoa_ket_qua
 from .models import CanBo, CauHinhLLM, DauRaYeuCau, MocTienDo, NhiemVu, VanBan, che_khoa, giai_ma_khoa, ma_hoa_khoa
 
 User = get_user_model()
@@ -602,6 +603,144 @@ class HarnessLLMNangCaoTests(TestCase):
         self.assertEqual(r_nv.status_code, 302)
         nv = NhiemVu.objects.get(tieu_de="Nhiệm vụ có mốc AI")
         self.assertEqual(nv.moc.count(), 2)
+
+    def test_openai_compatible_gui_toan_bo_file_pdf(self):
+        cfg = CauHinhLLM.lay()
+        cfg.kich_hoat = True
+        cfg.che_do = CauHinhLLM.CheDo.API
+        cfg.nha_cung_cap = CauHinhLLM.NhaCungCap.OPENAI
+        cfg.model = "gpt-4o-mini"
+        cfg.dat_api_key("sk-openai-fake-key")
+        cfg.save()
+
+        long_pdf_text = "Noi dung chi dao dai " * 20
+        pdf_bytes = b"%PDF-1.4\nstream\n(" + long_pdf_text.encode("ascii") + b") Tj\nendstream\n%%EOF"
+        fake_resp = MagicMock()
+        fake_resp.read.return_value = json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "van_ban": {"so_ky_hieu": "123/CV-VP", "loai": "CV", "trich_yeu": "Triển khai chuyển đổi số"},
+                                    "nhiem_vu": {"tieu_de": "Triển khai kế hoạch chuyển đổi số", "noi_dung": "Thực hiện đúng tiến độ."},
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        fake_resp.__enter__.return_value = fake_resp
+
+        captured = {}
+
+        def fake_urlopen(req, timeout=60):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return fake_resp
+
+        with patch("core.ai_extract.urllib.request.urlopen", side_effect=fake_urlopen):
+            r = self.client.post(
+                reverse("nv_trich_xuat_ai"),
+                {"file": SimpleUploadedFile("van-ban-full.pdf", pdf_bytes, content_type="application/pdf")},
+            )
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data["phuong_thuc_gui"], "pdf_file")
+        self.assertEqual(data["nhan_phuong_thuc"], "Đã gửi trực tiếp tệp PDF")
+        user_content = captured["body"]["messages"][1]["content"]
+        self.assertIsInstance(user_content, list)
+        file_block = next((p for p in user_content if p.get("type") == "file"), None)
+        self.assertIsNotNone(file_block)
+        self.assertEqual(file_block["file"]["filename"], "van-ban-full.pdf")
+        self.assertTrue(file_block["file"]["file_data"].startswith("data:application/pdf;base64,"))
+
+    def test_openai_compatible_fallback_khi_endpoint_tu_choi_pdf_file(self):
+        cfg = CauHinhLLM.lay()
+        cfg.kich_hoat = True
+        cfg.che_do = CauHinhLLM.CheDo.API
+        cfg.nha_cung_cap = CauHinhLLM.NhaCungCap.CUSTOM
+        cfg.api_url = "https://proxy.local/v1/chat/completions"
+        cfg.model = "qwen2.5:14b"
+        cfg.save()
+
+        seen_bodies = []
+        fake_ok = MagicMock()
+        fake_ok.read.return_value = json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "van_ban": {"so_ky_hieu": "05/TB", "trich_yeu": "Thông báo họp"},
+                                    "nhiem_vu": {"tieu_de": "Chuẩn bị tài liệu họp", "noi_dung": "Gửi trước 10/12"},
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        fake_ok.__enter__.return_value = fake_ok
+
+        def fake_urlopen(req, timeout=60):
+            seen_bodies.append(json.loads(req.data.decode("utf-8")))
+            if len(seen_bodies) <= 3:
+                raise urllib.error.HTTPError(
+                    req.full_url, 400, "Bad Request", {}, io.BytesIO(b'{"error":{"message":"unsupported file"}}')
+                )
+            return fake_ok
+
+        with patch("core.ai_extract.urllib.request.urlopen", side_effect=fake_urlopen):
+            r = self.client.post(
+                reverse("nv_trich_xuat_ai"),
+                {"file": SimpleUploadedFile("noi-bo.pdf", b"%PDF-1.4\nstream\n(Noi dung) Tj\nendstream\n%%EOF")},
+            )
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(len(seen_bodies), 4)
+        self.assertEqual(seen_bodies[0]["messages"][1]["content"][0]["type"], "file")
+        self.assertEqual(seen_bodies[2]["messages"][1]["content"][0]["type"], "image_url")
+        self.assertIsInstance(seen_bodies[3]["messages"][1]["content"], str)
+        self.assertEqual(data["phuong_thuc_gui"], "text_fallback")
+        self.assertEqual(data["nhan_phuong_thuc"], "Văn bản trích xuất (API không hỗ trợ tệp PDF)")
+
+    def test_chuan_hoa_du_lieu_nhieu_dinh_dang_va_goi_y_chua_khop(self):
+        CanBo.objects.create(ho_ten="Phạm Quốc Cường", chuc_vu="Trưởng phòng", don_vi="Phòng Tài chính")
+        CanBo.objects.create(ho_ten="Trần Minh Đức", chuc_vu="Chuyên viên", don_vi="Phòng Tài chính")
+        ds = list(CanBo.objects.filter(con_cong_tac=True))
+
+        flat_raw = {
+            "data": {
+                "so_ky_hieu": "99/QĐ-UBND",
+                "ngay_ban_hanh": "ngày 05 tháng 12 năm 2026",
+                "loai": "Quyết định",
+                "chieu": "Văn bản đến",
+                "tieu_de": "Rà soát dự toán ngân sách quý IV",
+                "noi_dung": "Rà soát và báo cáo trước cuối quý.",
+                "don_vi_chu_tri": "Phòng Tài chính",
+                "han": "quý IV/2026",
+                "uu_tien": "Khẩn",
+                "nguoi_ky": "Ông Giám Đốc Mới",
+                "phoi_hop_ten": ["Le Van Binh", "Cán Bộ Chưa Có"],
+                "san_pham": ["Tờ trình phê duyệt dự toán", {"loai": "Báo cáo", "ten": "Báo cáo tổng hợp số liệu"}],
+            }
+        }
+        kq = chuan_hoa_ket_qua(flat_raw, "quyet-dinh.pdf", ds)
+        self.assertEqual(kq["van_ban"]["ngay_ban_hanh"], "2026-12-05")
+        self.assertEqual(kq["van_ban"]["loai"], "QD")
+        self.assertEqual(kq["van_ban"]["chieu"], "den")
+        self.assertEqual(kq["nhiem_vu"]["han_hoan_thanh"], "2026-12-31")
+        self.assertEqual(kq["nhiem_vu"]["uu_tien"], 4)
+        self.assertEqual(kq["nhiem_vu"]["chu_tri_id"], CanBo.objects.get(ho_ten="Phạm Quốc Cường").pk)
+        self.assertEqual(kq["nhiem_vu"]["phoi_hop_ids"], [self.cb_binh.pk])
+        self.assertEqual(len(kq["nhiem_vu"]["dau_ra"]), 2)
+        self.assertEqual(kq["nhiem_vu"]["dau_ra"][0]["loai_van_ban"], "TTr")
+        self.assertEqual(kq["nhiem_vu"]["dau_ra"][1]["loai_van_ban"], "BC")
+        self.assertEqual(kq["goi_y_chua_khop"]["nguoi_giao"], "Ông Giám Đốc Mới")
+        self.assertEqual(kq["goi_y_chua_khop"]["phoi_hop"], ["Cán Bộ Chưa Có"])
 
 
 @override_settings(

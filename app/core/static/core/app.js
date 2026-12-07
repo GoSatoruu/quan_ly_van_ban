@@ -293,21 +293,50 @@
       setTimeout(() => el.classList.remove("ai-filled"), 3500);
     }
 
-    function setFieldVal(name, val) {
-      if (val === null || val === undefined || val === "") return;
+    function setFieldVal(name, val, clearIfEmpty, fallbackVal) {
       const el = nvForm.querySelector(`[name="${name}"]`);
       if (!el) return;
-      el.value = String(val);
+      const isEmpty = val === null || val === undefined || val === "";
+      if (isEmpty) {
+        if (clearIfEmpty) {
+          el.value = fallbackVal !== undefined ? String(fallbackVal) : "";
+        }
+        return;
+      }
+      const strVal = String(val);
+      if (el.tagName === "SELECT") {
+        const hasOpt = Array.from(el.options).some((o) => o.value === strVal);
+        if (!hasOpt) {
+          if (clearIfEmpty) el.value = fallbackVal !== undefined ? String(fallbackVal) : "";
+          return;
+        }
+      }
+      el.value = strVal;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
       markFilled(el);
     }
 
+    function formatUnmatchedHints(hints) {
+      if (!hints || typeof hints !== "object") return "";
+      const parts = [];
+      if (hints.chu_tri) parts.push(`Chủ trì: ${hints.chu_tri}`);
+      if (hints.nguoi_giao) parts.push(`Người giao: ${hints.nguoi_giao}`);
+      if (hints.nguoi_duyet) parts.push(`Người duyệt: ${hints.nguoi_duyet}`);
+      if (Array.isArray(hints.phoi_hop) && hints.phoi_hop.length) {
+        parts.push(`Phối hợp: ${hints.phoi_hop.join(", ")}`);
+      }
+      return parts.length ? `AI nhận diện nhưng chưa có trong danh bạ (${parts.join(" · ")}).` : "";
+    }
+
     function fillDauRa(items) {
-      if (!Array.isArray(items) || !items.length) return;
       const tbody = nvForm.querySelector("table.formset tbody");
       const totalInput = nvForm.querySelector('input[name="dau_ra-TOTAL_FORMS"]');
       if (!tbody || !totalInput) return;
 
-      while (tbody.querySelectorAll("tr").length < items.length) {
+      const list = Array.isArray(items) ? items : [];
+      const targetCount = Math.max(1, list.length);
+
+      while (tbody.querySelectorAll("tr").length < targetCount) {
         const idx = tbody.querySelectorAll("tr").length;
         const tpl = tbody.querySelector("tr");
         if (!tpl) break;
@@ -316,16 +345,30 @@
           if (inp.name) inp.name = inp.name.replace(/-\d+-/, `-${idx}-`);
           if (inp.id) inp.id = inp.id.replace(/-\d+-/, `-${idx}-`);
           if (inp.type === "checkbox") inp.checked = false;
+          else if (inp.tagName === "SELECT") inp.value = "BC";
           else inp.value = "";
         });
         tbody.appendChild(clone);
       }
+      while (tbody.querySelectorAll("tr").length > targetCount) {
+        const last = tbody.querySelector("tr:last-child");
+        const idInp = last ? last.querySelector('input[name$="-id"]') : null;
+        if (!last || (idInp && idInp.value)) break;
+        last.remove();
+      }
       totalInput.value = String(tbody.querySelectorAll("tr").length);
 
-      items.forEach((item, idx) => {
-        setFieldVal(`dau_ra-${idx}-loai_van_ban`, item.loai_van_ban || "BC");
-        setFieldVal(`dau_ra-${idx}-mo_ta`, item.mo_ta || "");
-        setFieldVal(`dau_ra-${idx}-tieu_chi`, item.tieu_chi || "");
+      if (!list.length) {
+        setFieldVal("dau_ra-0-loai_van_ban", "BC", true, "BC");
+        setFieldVal("dau_ra-0-mo_ta", "", true, "");
+        setFieldVal("dau_ra-0-tieu_chi", "", true, "");
+        return;
+      }
+
+      list.forEach((item, idx) => {
+        setFieldVal(`dau_ra-${idx}-loai_van_ban`, item.loai_van_ban || "BC", true, "BC");
+        setFieldVal(`dau_ra-${idx}-mo_ta`, item.mo_ta || "", true, "");
+        setFieldVal(`dau_ra-${idx}-tieu_chi`, item.tieu_chi || "", true, "");
       });
     }
 
@@ -412,17 +455,17 @@
         }
 
         const nv = data.nhiem_vu || {};
-        setFieldVal("tieu_de", nv.tieu_de);
-        setFieldVal("noi_dung", nv.noi_dung);
-        setFieldVal("pham_vi", nv.pham_vi);
-        setFieldVal("nguon_giao_viec", nv.nguon_giao_viec);
-        setFieldVal("chu_tri", nv.chu_tri_id);
-        setFieldVal("don_vi", nv.don_vi);
-        setFieldVal("han_hoan_thanh", nv.han_hoan_thanh);
-        setFieldVal("uu_tien", nv.uu_tien);
-        setFieldVal("nguoi_giao", nv.nguoi_giao_id);
-        setFieldVal("nguoi_duyet", nv.nguoi_duyet_id);
-        setFieldVal("quyen_quyet_dinh", nv.quyen_quyet_dinh);
+        setFieldVal("tieu_de", nv.tieu_de, true);
+        setFieldVal("noi_dung", nv.noi_dung, true);
+        setFieldVal("pham_vi", nv.pham_vi, true);
+        setFieldVal("nguon_giao_viec", nv.nguon_giao_viec, true);
+        setFieldVal("chu_tri", nv.chu_tri_id, true);
+        setFieldVal("don_vi", nv.don_vi, true);
+        setFieldVal("han_hoan_thanh", nv.han_hoan_thanh, true);
+        setFieldVal("uu_tien", nv.uu_tien, true, "2");
+        setFieldVal("nguoi_giao", nv.nguoi_giao_id, true);
+        setFieldVal("nguoi_duyet", nv.nguoi_duyet_id, true);
+        setFieldVal("quyen_quyet_dinh", nv.quyen_quyet_dinh, true);
 
         const phSel = nvForm.querySelector('select[name="phoi_hop"]');
         if (phSel && Array.isArray(nv.phoi_hop_ids)) {
@@ -445,6 +488,13 @@
         const sec = data.thoi_gian_giay ? ` · ${data.thoi_gian_giay}s` : "";
         okSpan.textContent = `Đã điền sẵn (${data.engine}${sec}).`;
         aiStatus.appendChild(okSpan);
+
+        if (data.nhan_phuong_thuc) {
+          const modeBadge = document.createElement("span");
+          modeBadge.className = "badge";
+          modeBadge.textContent = data.nhan_phuong_thuc;
+          aiStatus.appendChild(modeBadge);
+        }
 
         if (data.van_ban && data.van_ban.preview_url) {
           const pvBtn = document.createElement("button");
@@ -470,7 +520,10 @@
           renderRo6Pills(aiRo6Pills, data.danh_gia_6_ro);
           if (aiSummaryText) {
             const pt = data.phan_tich || {};
-            aiSummaryText.textContent = [pt.tom_tat, pt.luu_y ? `Lưu ý: ${pt.luu_y}` : ""].filter(Boolean).join(" — ");
+            const unmatchedMsg = formatUnmatchedHints(data.goi_y_chua_khop);
+            aiSummaryText.textContent = [pt.tom_tat, pt.luu_y ? `Lưu ý: ${pt.luu_y}` : "", unmatchedMsg]
+              .filter(Boolean)
+              .join(" — ");
           }
           if (aiMocWrap && aiMocList) {
             aiMocList.innerHTML = "";
@@ -533,8 +586,14 @@
         const vb = data.van_ban || {};
         ["so_ky_hieu", "ngay_ban_hanh", "loai", "chieu", "co_quan_ban_hanh", "trich_yeu", "ghi_chu"].forEach((k) => {
           const el = vbForm.querySelector(`[name="${k}"]`);
-          if (el && vb[k]) {
-            el.value = vb[k];
+          if (!el) return;
+          const val = vb[k] || "";
+          if (el.tagName === "SELECT") {
+            const hasOpt = val && Array.from(el.options).some((o) => o.value === String(val));
+            if (!hasOpt) return;
+          }
+          el.value = val;
+          if (val) {
             el.classList.add("ai-filled");
             setTimeout(() => el.classList.remove("ai-filled"), 3500);
           }
@@ -542,7 +601,8 @@
         vbAiStatus.innerHTML = "";
         const okSpan = document.createElement("span");
         okSpan.className = "ok";
-        okSpan.textContent = `Đã điền (${data.engine}).` + (data.warning ? ` Lưu ý: ${data.warning}` : "");
+        const methodSuffix = data.nhan_phuong_thuc ? ` · ${data.nhan_phuong_thuc}` : "";
+        okSpan.textContent = `Đã điền (${data.engine}${methodSuffix}).` + (data.warning ? ` Lưu ý: ${data.warning}` : "");
         vbAiStatus.appendChild(okSpan);
       } catch (err) {
         vbAiStatus.innerHTML = "";
@@ -707,6 +767,12 @@
             badge.className = "badge tt-dang_th";
             badge.textContent = r.engine || "LLM";
             pgMeta.appendChild(badge);
+            if (r.nhan_phuong_thuc) {
+              const mBadge = document.createElement("span");
+              mBadge.className = "badge";
+              mBadge.textContent = r.nhan_phuong_thuc;
+              pgMeta.appendChild(mBadge);
+            }
             if (r.warning) {
               const w = document.createElement("span");
               w.className = "muted";
@@ -725,7 +791,14 @@
           }
           if (pgSummary) {
             const pt = r.phan_tich || {};
-            pgSummary.textContent = [pt.tom_tat, pt.luu_y ? `Lưu ý: ${pt.luu_y}` : ""].filter(Boolean).join(" — ");
+            const hints = r.goi_y_chua_khop || {};
+            const hParts = [];
+            if (hints.chu_tri) hParts.push(`Chủ trì: ${hints.chu_tri}`);
+            if (hints.nguoi_giao) hParts.push(`Người giao: ${hints.nguoi_giao}`);
+            if (hints.nguoi_duyet) hParts.push(`Người duyệt: ${hints.nguoi_duyet}`);
+            if (Array.isArray(hints.phoi_hop) && hints.phoi_hop.length) hParts.push(`Phối hợp: ${hints.phoi_hop.join(", ")}`);
+            const hMsg = hParts.length ? `Chưa có trong danh bạ (${hParts.join(" · ")})` : "";
+            pgSummary.textContent = [pt.tom_tat, pt.luu_y ? `Lưu ý: ${pt.luu_y}` : "", hMsg].filter(Boolean).join(" — ");
           }
           if (pgJson) {
             pgJson.textContent = JSON.stringify(
