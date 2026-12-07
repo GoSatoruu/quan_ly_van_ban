@@ -655,7 +655,7 @@
         inpModel.value = info.default_model || "";
       }
       if (inpUrl) {
-        inpUrl.placeholder = info.default_url || "Ví dụ: http://host.docker.internal:11434/v1/chat/completions";
+        inpUrl.placeholder = info.default_url || "Ví dụ: http://localhost:11434/v1/chat/completions";
       }
       if (hintEl) {
         hintEl.textContent = `${info.hint || ""}${info.default_url ? ` (Mặc định: ${info.default_url})` : ""}`;

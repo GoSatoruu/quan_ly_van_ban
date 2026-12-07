@@ -83,10 +83,9 @@
     </form>
 
     <div class="qt-env-note small muted">
-      <b>Dự phòng Hermes Agent (.env):</b>
+      <b>Dự phòng Hermes Agent trên máy chủ (CLI, cấu hình trong .env):</b>
       Chế độ <span class="code">{{ hermes_env_mode }}</span> ·
-      Model <span class="code">{{ hermes_env_model }}</span> ·
-      URL: <span class="mono">{{ hermes_env_url|default:"(chưa đặt)" }}</span>
+      Lệnh: <span class="mono">{{ hermes_env_cmd|default:"(chưa đặt)" }}</span>
     </div>
   </section>
 

@@ -5,10 +5,13 @@ from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Vị trí lưu trữ — chọn qua biến môi trường (trên server: DB_PATH / FILES_PATH / BACKUP_PATH trong .env).
-DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR.parent / "data"))  # CSDL SQLite
-FILES_DIR = Path(os.environ.get("FILES_DIR", DATA_DIR / "files"))  # tệp văn bản
-BACKUP_DIR = Path(os.environ.get("BACKUP_DIR", DATA_DIR / "backups"))  # bản sao lưu
+# Vị trí lưu trữ — chọn qua biến môi trường (trên server: DB_PATH / FILES_PATH / BACKUP_PATH trong .env;
+# DATA_DIR / FILES_DIR / BACKUP_DIR là tên thay thế).
+DATA_DIR = Path(os.environ.get("DATA_DIR") or os.environ.get("DB_PATH") or BASE_DIR.parent / "data")  # CSDL SQLite
+FILES_DIR = Path(os.environ.get("FILES_DIR") or os.environ.get("FILES_PATH") or DATA_DIR / "files")  # tệp văn bản
+BACKUP_DIR = Path(os.environ.get("BACKUP_DIR") or os.environ.get("BACKUP_PATH") or DATA_DIR / "backups")  # sao lưu
+# Nhật ký lỗi lưu ngay trong thư mục repo (mặc định <repo>/logs, đã có trong .gitignore).
+LOG_DIR = Path(os.environ.get("LOG_DIR") or BASE_DIR.parent / "logs")
 for _d in (DATA_DIR, FILES_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
@@ -106,13 +109,15 @@ FILE_UPLOAD_MAX_MB = 25
 FILE_UPLOAD_EXTS = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".odt", ".ods", ".png", ".jpg", ".jpeg", ".zip"}
 DATA_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 
-# Cấu hình Hermes Agent / LLM để tự động trích xuất thông tin 6 rõ từ văn bản chỉ đạo
-HERMES_MODE = os.environ.get("HERMES_MODE", "auto").strip().lower()  # auto | http | cli | heuristic
-HERMES_API_URL = os.environ.get("HERMES_API_URL", "").strip()
-HERMES_API_KEY = os.environ.get("HERMES_API_KEY", "").strip()
-HERMES_MODEL = os.environ.get("HERMES_MODEL", "hermes").strip()
+# Hermes Agent chạy trên chính server, ứng dụng gọi trực tiếp qua lệnh CLI (không qua API/HTTP).
+# HERMES_MODE: auto (có lệnh hermes thì dùng, không thì phân tích cục bộ) | cli (bắt buộc dùng Hermes) | heuristic
+# HERMES_CLI_CMD: lệnh gọi Hermes; nội dung yêu cầu được thêm vào cuối làm đối số
+#   (hoặc thay cho {prompt} nếu lệnh có chứa {prompt}).
+HERMES_MODE = os.environ.get("HERMES_MODE", "auto").strip().lower()
+if HERMES_MODE in ("http", "api"):  # giá trị cũ của bản dùng API
+    HERMES_MODE = "auto"
 HERMES_CLI_CMD = os.environ.get("HERMES_CLI_CMD", "hermes chat -q").strip()
-HERMES_TIMEOUT = int(os.environ.get("HERMES_TIMEOUT", "60"))
+HERMES_TIMEOUT = int(os.environ.get("HERMES_TIMEOUT", "120"))
 
 # Cache dùng chung giữa các tiến trình gunicorn (lưu bộ đếm đăng nhập sai).
 CACHES = {
@@ -141,9 +146,36 @@ SESSION_COOKIE_AGE = 60 * 60 * 12
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
-LOGGING = {
-    "version": 1,
-    "disable_existing_loggers": False,
-    "handlers": {"console": {"class": "logging.StreamHandler"}},
-    "root": {"handlers": ["console"], "level": "WARNING"},
-}
+def _cau_hinh_logging():
+    """Nhật ký: console (WARNING+) và tệp xoay vòng trong LOG_DIR (nếu tạo được thư mục)."""
+    fmt = {"chuan": {"format": "%(asctime)s %(levelname)s [%(name)s] %(message)s"}}
+    handlers = {"console": {"class": "logging.StreamHandler", "formatter": "chuan", "level": "WARNING"}}
+    ten_handler = ["console"]
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        for ten, ten_tep, muc in (("tep_loi", "loi.log", "ERROR"), ("tep_canh_bao", "canh-bao.log", "WARNING")):
+            handlers[ten] = {
+                "class": "logging.handlers.RotatingFileHandler",
+                "filename": str(LOG_DIR / ten_tep),
+                "maxBytes": 5 * 1024 * 1024,
+                "backupCount": 5,
+                "encoding": "utf-8",
+                "delay": True,
+                "formatter": "chuan",
+                "level": muc,
+            }
+            ten_handler.append(ten)
+    except OSError:
+        pass  # không ghi được tệp (vd. thư mục chỉ đọc): vẫn ghi ra console
+    return {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": fmt,
+        "handlers": handlers,
+        # loi.log: mọi lỗi (kèm traceback) — 500, ngoại lệ chưa bắt, lỗi gọi Hermes...
+        # canh-bao.log: từ WARNING trở lên (cảnh báo gọi LLM/Hermes, cảnh báo của Django...)
+        "root": {"handlers": ten_handler, "level": "WARNING"},
+    }
+
+
+LOGGING = _cau_hinh_logging()

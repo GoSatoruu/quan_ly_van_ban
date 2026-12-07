@@ -253,7 +253,7 @@ class NhiemVuTests(TestCase):
         self.assertEqual(r_vb_detail.status_code, 200)
         self.assertContains(r_vb_detail, f'src="{reverse("vb_xem", args=[vb_in.pk])}"')
 
-    @override_settings(HERMES_MODE="heuristic", HERMES_API_URL="")
+    @override_settings(HERMES_MODE="heuristic")
     def test_trich_xuat_ai_tu_docx_cuc_bo(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
@@ -286,51 +286,7 @@ class NhiemVuTests(TestCase):
         )
         self.assertEqual(r_bad.status_code, 400)
 
-    @override_settings(HERMES_MODE="http", HERMES_API_URL="http://127.0.0.1:8642/v1/chat/completions", HERMES_MODEL="hermes-3")
-    def test_trich_xuat_ai_hermes_http(self):
-        fake_llm_json = {
-            "van_ban": {
-                "so_ky_hieu": "108/CT-UBND",
-                "ngay_ban_hanh": "2026-12-05",
-                "loai": "CT",
-                "chieu": "den",
-                "co_quan_ban_hanh": "UBND Tỉnh",
-                "trich_yeu": "Chỉ thị tăng cường cải cách hành chính",
-            },
-            "nhiem_vu": {
-                "tieu_de": "Tăng cường cải cách hành chính quý IV",
-                "noi_dung": "Rà soát quy trình và lập báo cáo kết quả.",
-                "chu_tri_id": self.chu_tri.pk,
-                "phoi_hop_ids": [self.chu_tri.pk, self.giao.pk],
-                "don_vi": "P1",
-                "han_hoan_thanh": "20/12/2026",
-                "uu_tien": 3,
-                "nguoi_giao_id": self.giao.pk,
-                "nguoi_duyet_id": self.duyet.pk,
-                "dau_ra": [{"loai_van_ban": "BC", "mo_ta": "Báo cáo rà soát CCHC", "tieu_chi": "Đầy đủ số liệu"}],
-            },
-        }
-        fake_resp = MagicMock()
-        fake_resp.read.return_value = json.dumps(
-            {"choices": [{"message": {"content": json.dumps(fake_llm_json)}}]}
-        ).encode("utf-8")
-        fake_resp.__enter__.return_value = fake_resp
-
-        with patch("core.ai_extract.urllib.request.urlopen", return_value=fake_resp):
-            r = self.client.post(
-                reverse("nv_trich_xuat_ai"),
-                {"file": SimpleUploadedFile("chi-thi.pdf", b"%PDF-1.4 test"), "yeu_cau": "Ưu tiên cao"},
-            )
-        self.assertEqual(r.status_code, 200)
-        data = r.json()
-        self.assertTrue(data["ok"])
-        self.assertIn("Hermes HTTP", data["engine"])
-        self.assertEqual(data["nhiem_vu"]["han_hoan_thanh"], "2026-12-20")
-        self.assertEqual(data["nhiem_vu"]["chu_tri_id"], self.chu_tri.pk)
-        self.assertEqual(data["nhiem_vu"]["phoi_hop_ids"], [self.giao.pk])
-        self.assertEqual(len(data["nhiem_vu"]["dau_ra"]), 1)
-
-    @override_settings(HERMES_MODE="cli", HERMES_CLI_CMD="hermes chat -q", HERMES_API_URL="")
+    @override_settings(HERMES_MODE="cli", HERMES_CLI_CMD="hermes chat -q")
     def test_trich_xuat_ai_hermes_cli(self):
         fake_out = json.dumps(
             {
@@ -355,6 +311,48 @@ class NhiemVuTests(TestCase):
         data = r.json()
         self.assertEqual(data["engine"], "Hermes CLI")
         self.assertEqual(data["nhiem_vu"]["tieu_de"], "Tổ chức kiểm tra cuối năm")
+
+    @override_settings(HERMES_MODE="cli", HERMES_CLI_CMD="hermes chat -q")
+    def test_hermes_cli_loi_thi_ghi_log_va_dung_phan_tich_cuc_bo(self):
+        fake_proc = MagicMock(returncode=2, stdout="", stderr="boom: model unavailable")
+        with patch("core.ai_extract.shutil.which", return_value="/usr/local/bin/hermes"), patch(
+            "core.ai_extract.subprocess.run", return_value=fake_proc
+        ) as run, self.assertLogs("core.ai_extract", level="ERROR") as logs:
+            r = self.client.post(
+                reverse("nv_trich_xuat_ai"),
+                {"file": SimpleUploadedFile("ke-hoach.txt", b"So: 5/KH V/v kiem tra")},
+            )
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertIn("Phân tích cục bộ", data["engine"])
+        self.assertIn("thoát mã 2", data["warning"])
+        self.assertTrue(any("boom: model unavailable" in m for m in logs.output))
+        # Lời nhắc truyền làm đối số cuối của lệnh, không đi qua shell
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[:3], ["/usr/local/bin/hermes", "chat", "-q"])
+        self.assertIn("JSON", argv[-1])
+        self.assertFalse(run.call_args.kwargs.get("shell"))
+
+    @override_settings(HERMES_MODE="auto", HERMES_CLI_CMD="lenh-khong-ton-tai chat -q")
+    def test_hermes_auto_khong_co_lenh_thi_dung_phan_tich_cuc_bo(self):
+        r = self.client.post(
+            reverse("nv_trich_xuat_ai"),
+            {"file": SimpleUploadedFile("a.txt", b"So: 7/CV Giao Nguoi Chu Tri thuc hien")},
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Phân tích cục bộ", r.json()["engine"])
+
+    @override_settings(HERMES_MODE="cli", HERMES_CLI_CMD="hermes chat -q")
+    def test_trich_xuat_thong_tin_van_ban_qua_hermes_cli(self):
+        from core.ai_extract import trich_xuat_thong_tin_van_ban
+
+        out = json.dumps({"van_ban": {"so_ky_hieu": "77/QD", "loai": "QD", "trich_yeu": "Quyết định thử"}})
+        with patch("core.ai_extract.shutil.which", return_value="/usr/bin/hermes"), patch(
+            "core.ai_extract.subprocess.run", return_value=MagicMock(returncode=0, stdout=out, stderr="")
+        ):
+            kq = trich_xuat_thong_tin_van_ban(SimpleUploadedFile("qd.txt", b"Quyet dinh"))
+        self.assertEqual(kq["engine"], "Hermes CLI")
+        self.assertEqual(kq["van_ban"]["so_ky_hieu"], "77/QD")
 
 
 @override_settings(

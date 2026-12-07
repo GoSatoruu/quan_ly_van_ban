@@ -1,6 +1,7 @@
 # Bí mật & dữ liệu — KHÔNG đưa lên git
 .env
 data/
+logs/
 *.sqlite3
 *.sqlite3-*
 

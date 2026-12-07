@@ -8,6 +8,7 @@ và bộ phân tích quy tắc tiếng Việt làm dự phòng.
 import base64
 import calendar
 import json
+import logging
 import os
 import re
 import shlex
@@ -30,7 +31,11 @@ from django.utils import timezone
 
 from .models import CanBo, CauHinhLLM, LoaiVanBan, VanBan
 
+logger = logging.getLogger(__name__)
+
 MAX_TEXT_CHARS = 24000
+# Linux giới hạn ~128 KB cho một đối số dòng lệnh; chừa chỗ cho phần còn lại của lệnh.
+MAX_PROMPT_CLI_BYTES = 100_000
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 TEXT_EXTS = {".txt", ".md", ".csv"}
 IMAGE_MIME = {
@@ -127,7 +132,7 @@ THONG_TIN_NHA_CUNG_CAP = {
         "supports_pdf": True,
         "requires_url": True,
         "requires_key": False,
-        "hint": "Gửi trực tiếp tệp PDF/ảnh qua OpenAI-compatible (LiteLLM, One-API, OpenRouter, Ollama, Hermes HTTP).",
+        "hint": "Gửi trực tiếp tệp PDF/ảnh qua OpenAI-compatible (LiteLLM, One-API, OpenRouter, Ollama).",
     },
 }
 
@@ -735,23 +740,7 @@ def lay_cau_hinh_llm_hieu_luc(ghi_de=None):
 
     if cfg_db is not None and cfg_db.kich_hoat:
         if cfg_db.che_do == CauHinhLLM.CheDo.HERMES:
-            hermes_url = getattr(settings, "HERMES_API_URL", "").strip()
-            hermes_model = getattr(settings, "HERMES_MODEL", "hermes") or "hermes"
-            return {
-                "source": "db",
-                "active_label": f"Hermes Agent ({hermes_model})" if hermes_url else "Hermes Agent (.env)",
-                "mode": "http" if hermes_url else "cli",
-                "provider": "custom",
-                "provider_label": "Hermes HTTP",
-                "protocol": "openai",
-                "api_url": hermes_url,
-                "api_key": getattr(settings, "HERMES_API_KEY", "").strip(),
-                "model": hermes_model,
-                "timeout": getattr(settings, "HERMES_TIMEOUT", 60),
-                "temperature": 0.1,
-                "chi_dan_them": cfg_db.chi_dan_them.strip(),
-                "cli_cmd": getattr(settings, "HERMES_CLI_CMD", "hermes chat -q").strip(),
-            }
+            return _cau_hinh_hermes_cli("db", "Hermes Agent (CLI)", "cli", cfg_db.chi_dan_them.strip())
         provider = cfg_db.nha_cung_cap if cfg_db.nha_cung_cap in THONG_TIN_NHA_CUNG_CAP else "custom"
         info = THONG_TIN_NHA_CUNG_CAP[provider]
         model = (cfg_db.model or info["default_model"]).strip() or info["default_model"]
@@ -775,29 +764,31 @@ def lay_cau_hinh_llm_hieu_luc(ghi_de=None):
             "cli_cmd": getattr(settings, "HERMES_CLI_CMD", "hermes chat -q").strip(),
         }
 
-    # Tương thích ngược hoàn toàn với biến môi trường HERMES_* khi chưa bật cấu hình DB
+    # Chưa bật cấu hình API trên web: dùng Hermes Agent trên máy chủ qua CLI (biến HERMES_* trong .env)
     hermes_mode = getattr(settings, "HERMES_MODE", "auto").strip().lower()
-    hermes_url = getattr(settings, "HERMES_API_URL", "").strip()
-    hermes_model = getattr(settings, "HERMES_MODEL", "hermes") or "hermes"
     if hermes_mode == "heuristic":
         label = "Phân tích quy tắc cục bộ"
-    elif hermes_url:
-        label = f"Hermes HTTP ({hermes_model})"
+    elif hermes_mode == "cli":
+        label = "Hermes Agent (CLI)"
     else:
         label = "Tự động (Hermes CLI / Phân tích cục bộ)"
+    return _cau_hinh_hermes_cli("env", label, hermes_mode)
+
+
+def _cau_hinh_hermes_cli(source, label, mode, chi_dan_them=""):
     return {
-        "source": "env",
+        "source": source,
         "active_label": label,
-        "mode": hermes_mode,
+        "mode": mode,
         "provider": "custom",
-        "provider_label": "Hermes HTTP",
+        "provider_label": "Hermes CLI",
         "protocol": "openai",
-        "api_url": hermes_url,
-        "api_key": getattr(settings, "HERMES_API_KEY", "").strip(),
-        "model": hermes_model,
-        "timeout": getattr(settings, "HERMES_TIMEOUT", 60),
+        "api_url": "",
+        "api_key": "",
+        "model": "hermes",
+        "timeout": getattr(settings, "HERMES_TIMEOUT", 120),
         "temperature": 0.1,
-        "chi_dan_them": "",
+        "chi_dan_them": chi_dan_them,
         "cli_cmd": getattr(settings, "HERMES_CLI_CMD", "hermes chat -q").strip(),
     }
 
@@ -1111,8 +1102,7 @@ def goi_llm_api(prompt, system_prompt="", config=None, attachment=None, json_mod
         meta["phuong_thuc_gui"] = used_tag
 
     if err:
-        if cfg.get("source") == "env" and err.startswith("Lỗi kết nối API"):
-            return None, err.replace("Lỗi kết nối API", "Không gọi được Hermes HTTP", 1)
+        logger.warning("Gọi %s (%s) thất bại: %s", info["label"], cfg.get("model"), err)
         return None, err
 
     parsed = _extract_json_from_text(content)
@@ -1136,69 +1126,100 @@ def goi_llm_api(prompt, system_prompt="", config=None, attachment=None, json_mod
         if repaired is not None:
             return repaired, None
 
-    if cfg.get("source") == "env":
-        return None, "Hermes HTTP trả về nội dung không phải JSON hợp lệ"
+    logger.warning("%s trả về nội dung không phải JSON hợp lệ", info["label"])
     return None, f"{info['label']} trả về nội dung không phải JSON hợp lệ"
 
 
-def _goi_hermes_http(prompt):
-    """Giữ tương thích ngược cho lệnh kiểm tra và các chỗ gọi Hermes HTTP theo .env."""
-    url = getattr(settings, "HERMES_API_URL", "").strip()
-    if not url:
-        return None, "Chưa cấu hình HERMES_API_URL"
-    cfg = {
-        "source": "env",
-        "provider": "custom",
-        "provider_label": "Hermes HTTP",
-        "protocol": "openai",
-        "api_url": url,
-        "api_key": getattr(settings, "HERMES_API_KEY", "").strip(),
-        "model": getattr(settings, "HERMES_MODEL", "hermes") or "hermes",
-        "timeout": getattr(settings, "HERMES_TIMEOUT", 60),
-        "temperature": 0.1,
-    }
-    return goi_llm_api(prompt, system_prompt="Chỉ trả về JSON hợp lệ theo schema được yêu cầu.", config=cfg, _allow_repair=False)
+def _lenh_hermes_cli(cfg=None):
+    """Tách lệnh Hermes CLI thành danh sách đối số; [] nếu chưa cấu hình."""
+    cmd_str = ((cfg or {}).get("cli_cmd") or getattr(settings, "HERMES_CLI_CMD", "") or "").strip()
+    try:
+        return shlex.split(cmd_str) if cmd_str else []
+    except ValueError:
+        return []
 
 
-def _goi_hermes_cli(prompt, cmd_override=None, timeout_override=None):
+def hermes_cli_san_sang(cfg=None):
+    """True nếu lệnh Hermes (từ HERMES_CLI_CMD) tìm thấy trên máy chủ."""
+    parts = _lenh_hermes_cli(cfg)
+    return bool(parts) and bool(shutil.which(parts[0]))
+
+
+def _goi_hermes_cli(prompt, cmd_override=None, timeout_override=None, system_prompt=""):
+    """Gọi Hermes Agent trên máy chủ trực tiếp qua CLI (subprocess, không dùng API/HTTP)."""
     cmd_str = (cmd_override if cmd_override is not None else getattr(settings, "HERMES_CLI_CMD", "hermes chat -q")).strip()
     if not cmd_str:
         return None, "Chưa cấu hình HERMES_CLI_CMD"
-    parts = shlex.split(cmd_str)
-    if not parts or not shutil.which(parts[0]):
-        return None, f"Không tìm thấy lệnh Hermes CLI ({parts[0] if parts else ''})"
-    timeout = timeout_override or getattr(settings, "HERMES_TIMEOUT", 60)
+    try:
+        parts = shlex.split(cmd_str)
+    except ValueError as exc:
+        return None, f"HERMES_CLI_CMD không hợp lệ ({exc})"
+    exe = shutil.which(parts[0]) if parts else None
+    if not exe:
+        msg = f"Không tìm thấy lệnh Hermes CLI ({parts[0] if parts else ''}). Kiểm tra PATH của dịch vụ hoặc đặt đường dẫn đầy đủ trong HERMES_CLI_CMD."
+        logger.error(msg)
+        return None, msg
+    parts[0] = exe
+    timeout = timeout_override or getattr(settings, "HERMES_TIMEOUT", 120)
 
+    full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+    if len(full.encode("utf-8")) > MAX_PROMPT_CLI_BYTES:
+        logger.warning("Yêu cầu gửi Hermes CLI dài %d ký tự, cắt bớt cho vừa giới hạn dòng lệnh.", len(full))
+        full = full.encode("utf-8")[:MAX_PROMPT_CLI_BYTES].decode("utf-8", errors="ignore")
+    if any("{prompt}" in x for x in parts):
+        argv = [x.replace("{prompt}", full) for x in parts]
+    else:
+        argv = parts + [full]
+
+    t0 = time.monotonic()
     try:
         res = subprocess.run(
-            parts + [prompt],
+            argv,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
             check=False,
+            stdin=subprocess.DEVNULL,
         )
+    except subprocess.TimeoutExpired:
+        msg = f"Hermes CLI quá thời gian chờ ({timeout}s)"
+        logger.error(msg)
+        return None, msg
     except (OSError, subprocess.SubprocessError) as exc:
+        logger.exception("Lỗi khi chạy Hermes CLI")
         return None, f"Lỗi khi chạy Hermes CLI ({exc})"
 
     if res.returncode != 0:
-        err = (res.stderr or res.stdout or "").strip()[:200]
-        return None, f"Hermes CLI thoát mã {res.returncode}: {err}"
+        err = (res.stderr or res.stdout or "").strip()
+        logger.error("Hermes CLI thoát mã %s sau %.1fs. stderr: %s", res.returncode, time.monotonic() - t0, err[-2000:])
+        return None, f"Hermes CLI thoát mã {res.returncode}: {err[:200]}"
 
     parsed = _extract_json_from_text(res.stdout)
     if not parsed:
+        logger.error("Hermes CLI trả về nội dung không phải JSON. Đầu ra (cuối): %s", (res.stdout or "").strip()[-1500:])
         return None, "Hermes CLI trả về nội dung không phải JSON hợp lệ"
     return parsed, None
 
 
+def _thu_hermes_cli(cfg, prompt, system_prompt, mode):
+    """Thử Hermes CLI nếu chế độ cho phép. Trả (raw, warnings, da_thu)."""
+    if mode not in ("cli", "auto"):
+        return None, [], False
+    if mode == "auto" and not hermes_cli_san_sang(cfg):
+        return None, [], False
+    raw, err = _goi_hermes_cli(
+        prompt, cmd_override=cfg.get("cli_cmd") or "", timeout_override=cfg.get("timeout"), system_prompt=system_prompt
+    )
+    return raw, ([err] if err else []), True
+
+
 def kiem_tra_ket_noi_llm(ghi_de=None):
-    """Kiểm tra kết nối trực tiếp tới API LLM hoặc Hermes HTTP."""
+    """Kiểm tra kết nối tới API LLM hoặc Hermes CLI trên máy chủ."""
     cfg = lay_cau_hinh_llm_hieu_luc(ghi_de=ghi_de)
     url = _endpoint_hieu_luc(cfg)
     note = ""
-    if "://localhost" in url or "://127.0.0.1" in url:
-        note = "Lưu ý: trong container Docker, localhost là chính container; dịch vụ chạy trên máy chủ hãy dùng host.docker.internal."
     if cfg["mode"] == "heuristic":
         return {
             "ok": False,
@@ -1210,12 +1231,26 @@ def kiem_tra_ket_noi_llm(ghi_de=None):
         }
 
     t0 = time.monotonic()
-    kq, err = goi_llm_api(
-        'Trả về đúng JSON sau, không thêm gì khác: {"ok": true}',
-        system_prompt="Chỉ trả về JSON hợp lệ.",
-        config=cfg,
-        _allow_repair=False,
-    )
+    cau_hoi = 'Trả về đúng JSON sau, không thêm gì khác: {"ok": true}'
+    if cfg["mode"] == "cli" or (not url and cfg["mode"] == "auto"):
+        if not hermes_cli_san_sang(cfg):
+            return {
+                "ok": False,
+                "error": f"Không tìm thấy lệnh Hermes CLI ({cfg.get('cli_cmd') or 'chưa cấu hình HERMES_CLI_CMD'}).",
+                "provider": "Hermes CLI",
+                "model": "hermes",
+                "latency_ms": 0,
+                "note": note,
+            }
+        kq, err = _goi_hermes_cli(cau_hoi, cmd_override=cfg["cli_cmd"], timeout_override=cfg["timeout"])
+        cfg = {**cfg, "provider_label": "Hermes CLI", "model": "hermes"}
+    else:
+        kq, err = goi_llm_api(
+            cau_hoi,
+            system_prompt="Chỉ trả về JSON hợp lệ.",
+            config=cfg,
+            _allow_repair=False,
+        )
     ms = int((time.monotonic() - t0) * 1000)
     if err:
         return {
@@ -1779,10 +1814,7 @@ def trich_xuat_nhiem_vu_tu_tep(
             )
             if raw is not None:
                 phuong_thuc_gui = meta.get("phuong_thuc_gui") or "text"
-                if cfg["source"] == "env":
-                    engine = f"Hermes HTTP ({cfg['model']})"
-                else:
-                    engine = f"{cfg['provider_label']} ({cfg['model']})"
+                engine = f"{cfg['provider_label']} ({cfg['model']})"
             elif err:
                 warnings.append(err)
                 if mode == "api":
@@ -1791,20 +1823,18 @@ def trich_xuat_nhiem_vu_tu_tep(
             warnings.append("Chưa cấu hình đầy đủ Endpoint/API key cho chế độ API trực tiếp.")
             api_failed = True
 
-    if raw is None and not api_failed and mode in ("cli", "auto"):
-        cmd_str = cfg.get("cli_cmd") or ""
-        parts = shlex.split(cmd_str) if cmd_str else []
-        if parts and (mode == "cli" or shutil.which(parts[0])):
-            raw, err = _goi_hermes_cli(prompt, cmd_override=cmd_str, timeout_override=cfg.get("timeout"))
-            if raw is not None:
-                engine = "Hermes CLI"
-                phuong_thuc_gui = "cli"
-            elif err:
-                warnings.append(err)
+    if raw is None and not api_failed:
+        # CLI không đính kèm được tệp nhị phân: gửi văn bản đã trích xuất thay cho tệp PDF/ảnh
+        prompt_cli = _build_prompt(text, ten_tep, yeu_cau, ds_can_bo, attachment=None) if attachment else prompt
+        raw, w_cli, _ = _thu_hermes_cli(cfg, prompt_cli, sys_prompt, mode)
+        warnings.extend(w_cli)
+        if raw is not None:
+            engine = "Hermes CLI"
+            phuong_thuc_gui = "cli"
 
     if raw is None:
         raw = _trich_xuat_quy_tac(text, ten_tep, yeu_cau, ds_can_bo)
-        engine = "Phân tích cục bộ" if cfg["source"] != "env" else "Phân tích cục bộ (chưa cấu hình Hermes)"
+        engine = "Phân tích cục bộ" if cfg["source"] != "env" else "Phân tích cục bộ (Hermes CLI không khả dụng)"
         phuong_thuc_gui = "heuristic"
         if not text and not attachment:
             warnings.append(
@@ -1866,11 +1896,7 @@ def trich_xuat_thong_tin_van_ban(uploaded_file):
             )
             if raw is not None:
                 phuong_thuc_gui = meta.get("phuong_thuc_gui") or "text"
-                engine = (
-                    f"Hermes HTTP ({cfg['model']})"
-                    if cfg["source"] == "env"
-                    else f"{cfg['provider_label']} ({cfg['model']})"
-                )
+                engine = f"{cfg['provider_label']} ({cfg['model']})"
             elif err:
                 warnings.append(err)
                 if mode == "api":
@@ -1878,6 +1904,18 @@ def trich_xuat_thong_tin_van_ban(uploaded_file):
         elif mode == "api":
             warnings.append("Chưa cấu hình đầy đủ Endpoint/API key cho chế độ API trực tiếp.")
             api_failed = True
+
+    if raw is None and not api_failed:
+        raw, w_cli, _ = _thu_hermes_cli(
+            cfg,
+            _build_van_ban_prompt(text, ten_tep, attachment=None),
+            _build_system_prompt(cfg.get("chi_dan_them", "")),
+            mode,
+        )
+        warnings.extend(w_cli)
+        if raw is not None:
+            engine = "Hermes CLI"
+            phuong_thuc_gui = "cli"
 
     if raw is None:
         raw = _trich_xuat_quy_tac(text, ten_tep, "", [])

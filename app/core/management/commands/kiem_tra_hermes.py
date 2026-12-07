@@ -1,6 +1,6 @@
-"""Kiểm tra ứng dụng có gọi được API LLM nhúng hoặc Hermes Agent theo cấu hình hiện tại hay không.
+"""Kiểm tra ứng dụng gọi được Hermes Agent (CLI trên máy chủ) hoặc API LLM nhúng hay không.
 
-Chạy trên server:  docker compose exec app python manage.py kiem_tra_hermes
+Chạy trên server:  bash deploy/manage.sh kiem_tra_hermes
 """
 
 from django.core.management.base import BaseCommand, CommandError
@@ -9,22 +9,24 @@ from core.ai_extract import _endpoint_hieu_luc, kiem_tra_ket_noi_llm, lay_cau_hi
 
 
 class Command(BaseCommand):
-    help = "Kiểm tra kết nối API LLM nhúng (trong Quản trị) hoặc Hermes Agent (.env)."
+    help = "Kiểm tra kết nối Hermes Agent (CLI, .env) hoặc API LLM nhúng (Quản trị)."
 
     def handle(self, *args, **opts):
         cfg = lay_cau_hinh_llm_hieu_luc()
         url = _endpoint_hieu_luc(cfg)
+        dung_cli = cfg["mode"] == "cli" or (not url and cfg["mode"] == "auto")
         self.stdout.write(f"NGUON_CAU_HINH = {cfg['source']}")
         self.stdout.write(f"CHE_DO         = {cfg['mode']}")
-        self.stdout.write(f"NHA_CUNG_CAP   = {cfg['provider_label']}")
-        self.stdout.write(f"API_URL        = {url or '(trống)'}")
-        self.stdout.write(f"MODEL          = {cfg['model']}")
-        self.stdout.write(f"API_KEY        = {'(đã đặt)' if cfg['api_key'] else '(trống)'}")
+        self.stdout.write(f"NHA_CUNG_CAP   = {'Hermes CLI' if dung_cli else cfg['provider_label']}")
+        if dung_cli:
+            self.stdout.write(f"LENH_CLI       = {cfg.get('cli_cmd') or '(trống)'}")
+        else:
+            self.stdout.write(f"API_URL        = {url or '(trống)'}")
+            self.stdout.write(f"MODEL          = {cfg['model']}")
+            self.stdout.write(f"API_KEY        = {'(đã đặt)' if cfg['api_key'] else '(trống)'}")
 
         if cfg["mode"] == "heuristic":
             raise CommandError("Hệ thống đang ở chế độ chỉ phân tích quy tắc cục bộ (heuristic).")
-        if not url:
-            raise CommandError("Chưa cấu hình API URL hoặc bật cấu hình API LLM trong Quản trị.")
 
         kq = kiem_tra_ket_noi_llm()
         if kq.get("note"):

@@ -10,23 +10,24 @@ Tài liệu này dành cho agent chạy **trên chính server Ubuntu** để cà
 | Kiểm tra có bản mới | `sudo bash deploy/update.sh --kiem-tra` | `KHONG_CO_BAN_MOI` hoặc `CO_BAN_MOI` |
 | Cập nhật | `sudo bash deploy/update.sh` | `OK` hoặc `KHONG_CO_BAN_MOI` |
 | Ứng dụng còn sống? | `curl -fsS http://127.0.0.1:8000/healthz` | in ra `ok` |
-| Kiểm tra kết nối Hermes | `sudo docker compose exec -T app python manage.py kiem_tra_hermes` | mã thoát 0 |
-| Sao lưu ngay | `sudo docker compose exec -T app python manage.py sao_luu` | `Đã sao lưu CSDL …` |
+| Kiểm tra kết nối Hermes (CLI) | `bash deploy/manage.sh kiem_tra_hermes` | mã thoát 0 |
+| Sao lưu ngay | `bash deploy/manage.sh sao_luu` | `Đã sao lưu CSDL …` |
+| Xem lỗi gần đây | `tail -n 60 logs/loi.log` | traceback / thông báo lỗi |
 
-Mọi script in dòng cuối `QLVB_KET_QUA=<trạng thái>` và trả mã thoát khác 0 khi lỗi. Hãy dựa vào hai thứ này để quyết định, đừng đoán từ phần log ở giữa.
+Ứng dụng **chạy trực tiếp trên server** (virtualenv + systemd `qlvb`, không Docker) và gọi Hermes qua **CLI**. Mọi script in dòng cuối `QLVB_KET_QUA=<trạng thái>` và trả mã thoát khác 0 khi lỗi. Hãy dựa vào hai thứ này để quyết định, đừng đoán từ phần log ở giữa.
 
 ## Quy tắc an toàn (bắt buộc)
 
-1. **Không bao giờ xoá** các thư mục `DB_PATH`, `FILES_PATH`, `BACKUP_PATH` (xem trong `.env`) hoặc nội dung của chúng. Không chạy `docker compose down -v`, `docker volume prune`, `docker system prune -a`.
-2. **Không in, gửi hay commit** nội dung `.env`, `CLOUDFLARE_TUNNEL_TOKEN`, `SECRET_KEY`, `HERMES_API_KEY` hoặc file `/root/qlvb-tai-khoan-quan-tri.txt`. Khi báo cáo cho người dùng, chỉ nói đường dẫn file, không nói mật khẩu.
+1. **Không bao giờ xoá** các thư mục `DB_PATH`, `FILES_PATH`, `BACKUP_PATH` (xem trong `.env`) hoặc nội dung của chúng. Không chạy `rm -rf` trên các thư mục đó, không xoá `logs/` khi chưa báo người dùng.
+2. **Không in, gửi hay commit** nội dung `.env`, `CLOUDFLARE_TUNNEL_TOKEN`, `SECRET_KEY` hoặc file `/root/qlvb-tai-khoan-quan-tri.txt`. Khi báo cáo cho người dùng, chỉ nói đường dẫn file, không nói mật khẩu.
 3. **Không sửa code** trong repo trên server. Mọi thay đổi code đi qua GitHub; server chỉ `git pull` qua `deploy/update.sh`. Script sẽ từ chối cập nhật nếu repo có thay đổi local.
-4. **Không tự khôi phục CSDL** từ bản sao lưu. Nếu `update.sh` báo `DA_QUAY_LUI` hoặc `LOI`, dừng lại và báo cho người dùng kèm 60 dòng log cuối (`docker compose logs --tail=60 app`).
+4. **Không tự khôi phục CSDL** từ bản sao lưu. Nếu `update.sh` báo `DA_QUAY_LUI` hoặc `LOI`, dừng lại và báo cho người dùng kèm 60 dòng log cuối (`tail -n 60 logs/loi.log logs/gunicorn-loi.log` và `journalctl -u qlvb -n 60 --no-pager`). Log có thể chứa nội dung văn bản: chỉ trích phần traceback/thông báo lỗi.
 5. **Không chạy** `manage.py tao_du_lieu_mau` trên server thật (đó là dữ liệu demo).
 6. Không mở cổng ứng dụng ra Internet. Truy cập từ ngoài chỉ qua Cloudflare Tunnel.
 
 ## Cài lần đầu
 
-Yêu cầu: Ubuntu 22.04/24.04, quyền sudo, có Internet. Script tự cài Docker nếu thiếu.
+Yêu cầu: Ubuntu 22.04/24.04, Python 3.10+, quyền sudo, có Internet. Script tự cài python3-venv, curl, git nếu thiếu. Chạy lệnh bằng `sudo` từ tài khoản đã cài Hermes: dịch vụ sẽ chạy bằng tài khoản này (hoặc đặt `QLVB_USER`).
 
 ```bash
 sudo git clone https://github.com/GoSatoruu/quan_ly_van_ban.git /opt/qlvb
@@ -42,39 +43,37 @@ Các biến môi trường mà `install.sh` đọc (thứ tự ưu tiên: biến
 |---|---|---|---|
 | `QLVB_DOMAIN` | Có (lần đầu) | — | Tên miền truy cập, ví dụ `vanban.example.com` |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Không | — | Token tunnel. Bỏ trống: chỉ chạy nội bộ tại 127.0.0.1 |
+| `QLVB_USER` | Không | người chạy `sudo` | Tài khoản chạy dịch vụ; phải là tài khoản dùng được lệnh `hermes` |
+| `LOG_DIR` | Không | `<repo>/logs` | Nơi lưu nhật ký lỗi (trong repo, đã `.gitignore`) |
 | `QLVB_DATA_ROOT` | Không | `/srv/qlvb` | Gốc chứa `db/`, `files/`, `backups/` |
 | `DB_PATH`, `FILES_PATH`, `BACKUP_PATH` | Không | `<gốc>/db` … | Đặt riêng từng thư mục (đường dẫn tuyệt đối) |
 | `APP_PORT` | Không | `8000` | Cổng nội bộ trên 127.0.0.1 |
 | `QLVB_ADMIN_USER` | Không | `quantri` | Tên tài khoản quản trị đầu tiên |
 | `QLVB_ADMIN_PASSWORD` | Không | ngẫu nhiên | Bỏ trống: tạo ngẫu nhiên, lưu ở `/root/qlvb-tai-khoan-quan-tri.txt` (chmod 600) |
-| `HERMES_MODE`, `HERMES_API_URL`, `HERMES_API_KEY`, `HERMES_MODEL`, `HERMES_TIMEOUT` | Không | `auto`, trống, trống, `hermes`, `60` | Kết nối Hermes (mục dưới) |
+| `HERMES_MODE`, `HERMES_CLI_CMD`, `HERMES_TIMEOUT` | Không | `auto`, `<đường dẫn hermes> chat -q` (tự dò), `120` | Gọi Hermes qua CLI (mục dưới) |
 
 Chạy lại `install.sh` bất cứ lúc nào là an toàn: giữ `SECRET_KEY`, token, cấu hình Hermes, tài khoản và dữ liệu. Chỉ những biến bạn truyền vào mới thay đổi.
 
-Sau khi cài, nhắc người dùng làm phần việc trên Cloudflare (agent không làm được): **Zero Trust → Networks → Tunnels → Public Hostname**: `<QLVB_DOMAIN>` → `HTTP` → `app:8000`.
+Sau khi cài, nhắc người dùng làm phần việc trên Cloudflare (agent không làm được): **Zero Trust → Networks → Tunnels → Public Hostname**: `<QLVB_DOMAIN>` → `HTTP` → `localhost:8000`.
 
-## Nối ứng dụng với Hermes trên cùng server
+## Nối ứng dụng với Hermes trên cùng server (CLI)
 
-Ứng dụng chạy trong Docker nên gọi Hermes qua **HTTP kiểu OpenAI** (`POST /v1/chat/completions`), không gọi lệnh `hermes`.
+Ứng dụng chạy thẳng trên server nên gọi lệnh `hermes` trực tiếp (`subprocess`, không shell, không API/HTTP). Không cần mở cổng hay đổi cấu hình mạng.
 
-1. Bật API server của Hermes và xác định cổng (ví dụ `8642`). Kiểm tra trên host: `curl -fsS http://127.0.0.1:8642/v1/models`.
-2. Hermes phải lắng nghe ở địa chỉ mà container tới được: `0.0.0.0` hoặc địa chỉ cầu nối Docker, không chỉ `127.0.0.1`. Nếu ufw đang bật:
-   ```bash
-   sudo ufw allow from 172.16.0.0/12 to any port 8642
-   sudo ufw deny 8642
-   ```
-3. Ghi cấu hình vào `.env` bằng cách chạy lại install.sh (không sửa tay `.env`):
+1. Kiểm tra Hermes chạy được bằng đúng tài khoản dịch vụ: `sudo -u <QLVB_USER> -H bash -lc 'command -v hermes && hermes chat -q "chào"'`.
+2. Chạy (hoặc chạy lại) `install.sh`: script tự dò đường dẫn `hermes` và ghi `HERMES_CLI_CMD=<đường dẫn> chat -q` vào `.env`. Muốn lệnh khác thì truyền biến:
    ```bash
    cd /opt/qlvb
-   sudo HERMES_MODE=auto \
-        HERMES_API_URL=http://host.docker.internal:8642/v1/chat/completions \
-        HERMES_MODEL=<tên model trong /v1/models> \
-        HERMES_API_KEY='<khoá nếu có>' \
+   sudo HERMES_MODE=auto HERMES_CLI_CMD='/home/<user>/.local/bin/hermes chat -q' \
         bash deploy/install.sh --khong-hoi
-   sudo docker compose exec -T app python manage.py kiem_tra_hermes
+   bash deploy/manage.sh kiem_tra_hermes
    ```
-   Trong URL dùng `host.docker.internal`, **không** dùng `localhost`/`127.0.0.1` (đó là chính container).
-4. `HERMES_MODE=auto`: Hermes lỗi thì ứng dụng tự dùng phân tích cục bộ, người dùng không bị chặn. Dùng `http` nếu muốn báo lỗi rõ khi Hermes hỏng.
+3. `HERMES_MODE=auto`: Hermes lỗi/không có thì ứng dụng tự dùng phân tích cục bộ, người dùng không bị chặn. Dùng `cli` nếu muốn báo lỗi rõ khi Hermes hỏng.
+4. CLI chỉ nhận văn bản (đã trích xuất, tối đa ~100 KB), không nhận tệp PDF/ảnh nhị phân. Mọi lỗi gọi Hermes (mã thoát, stderr, không phải JSON, quá thời gian) được ghi vào `logs/loi.log`.
+
+## Nhật ký lỗi
+
+Nằm trong repo tại `logs/` (đã `.gitignore`): `loi.log` (ERROR + traceback), `canh-bao.log`, `gunicorn-loi.log`, `gunicorn-truy-cap.log`, `sao-luu.log`, `trien-khai.log` (install/update). Khi người dùng báo "ứng dụng lỗi", đọc `tail -n 60 logs/loi.log` trước.
 
 ## Cập nhật định kỳ
 
@@ -99,29 +98,34 @@ Có thể chạy `--kiem-tra` theo lịch rồi chỉ cập nhật trong giờ t
 
 ```bash
 cd /opt/qlvb
-sudo docker compose ps                       # app phải "healthy"; cloudflared "running" nếu có tunnel
-sudo docker compose logs --tail=100 app
-sudo docker compose logs --tail=50 cloudflared
+systemctl is-active qlvb qlvb-tunnel         # qlvb phải "active"; qlvb-tunnel "active" nếu có tunnel
+tail -n 100 logs/loi.log                     # lỗi ứng dụng (kèm traceback)
+tail -n 60 logs/gunicorn-loi.log
+sudo journalctl -u qlvb -n 100 --no-pager
+sudo journalctl -u qlvb-tunnel -n 50 --no-pager
 grep -vE 'SECRET|TOKEN|KEY' .env             # xem cấu hình, che giá trị bí mật
 df -h "$(grep ^FILES_PATH= .env | cut -d= -f2)"
-tail -n 20 /var/log/qlvb-sao-luu.log         # sao lưu hằng ngày lúc 01:30
+tail -n 20 logs/sao-luu.log                  # sao lưu hằng ngày lúc 01:30
 ```
 
 | Triệu chứng | Nguyên nhân thường gặp |
 |---|---|
 | `/healthz` lỗi, log có `DisallowedHost` | `ALLOWED_HOSTS` thiếu `localhost` → chạy lại install.sh |
-| Truy cập tên miền báo 502/1033 | cloudflared không chạy hoặc Public Hostname chưa trỏ `app:8000` |
+| `systemctl status qlvb` báo `failed` | Xem `journalctl -u qlvb` và `logs/gunicorn-loi.log` (thiếu thư viện, `.env` sai, không ghi được CSDL) |
+| Truy cập tên miền báo 502/1033 | `qlvb-tunnel` không chạy hoặc Public Hostname chưa trỏ `localhost:8000` |
 | Lỗi 403 CSRF khi đăng nhập | Tên miền đang dùng khác `QLVB_DOMAIN` → chạy lại install.sh với tên miền đúng |
-| `kiem_tra_hermes`: Connection refused | Hermes chỉ nghe ở 127.0.0.1, sai cổng, hoặc ufw chặn (xem mục Hermes) |
+| `kiem_tra_hermes`: không tìm thấy lệnh / thoát mã ≠ 0 | `HERMES_CLI_CMD` sai đường dẫn, tài khoản `QLVB_USER` chưa cài/đăng nhập Hermes; xem `logs/loi.log` |
 | Ổ đĩa đầy | Kiểm tra `FILES_PATH`, `BACKUP_PATH`; báo người dùng, **không tự xoá** dữ liệu |
 
 ## Cấu trúc repo
 
 ```
-app/                Django (config/, core/), Dockerfile, requirements.txt
-deploy/install.sh   cài đặt / cấu hình lại (idempotent)
+app/                Django (config/, core/), requirements.txt
+deploy/install.sh   cài đặt / cấu hình lại (idempotent): venv + systemd qlvb (+ qlvb-tunnel)
 deploy/update.sh    cập nhật có sao lưu + quay lui
-docker-compose.yml  app (gunicorn) + cloudflared (profile "tunnel")
+deploy/manage.sh    chạy manage.py với đúng .env, tài khoản và virtualenv
+logs/               nhật ký lỗi (không commit)
+.venv/              virtualenv, tạo bởi install.sh (không commit)
 .env                tạo bởi install.sh, chmod 600, KHÔNG commit
 ```
 

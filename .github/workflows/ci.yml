@@ -23,6 +23,7 @@ jobs:
         working-directory: app
         env:
           DATA_DIR: ${{ runner.temp }}/qlvb
+          LOG_DIR: ${{ runner.temp }}/qlvb-logs
         run: |
           python manage.py check
           python manage.py makemigrations --check --dry-run
@@ -31,16 +32,4 @@ jobs:
         run: |
           bash -n deploy/install.sh
           bash -n deploy/update.sh
-
-  docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build image
-        run: docker build -t qlvb-app ./app
-      - name: Chạy thử container và gọi /healthz
-        run: |
-          docker run -d --name qlvb -p 8000:8000 \
-            -e SECRET_KEY=ci-only -e ALLOWED_HOSTS=localhost qlvb-app
-          for i in $(seq 1 30); do curl -fsS http://localhost:8000/healthz && exit 0; sleep 2; done
-          docker logs qlvb; exit 1
+          bash -n deploy/manage.sh

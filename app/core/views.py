@@ -966,8 +966,7 @@ def quan_tri_llm(request):
             cfg_obj=cfg_obj,
             provider_list=list(THONG_TIN_NHA_CUNG_CAP.items()),
             provider_info=THONG_TIN_NHA_CUNG_CAP,
-            hermes_env_url=getattr(settings, "HERMES_API_URL", ""),
-            hermes_env_model=getattr(settings, "HERMES_MODEL", "hermes"),
+            hermes_env_cmd=getattr(settings, "HERMES_CLI_CMD", ""),
             hermes_env_mode=getattr(settings, "HERMES_MODE", "auto"),
         ),
     )
@@ -1192,7 +1191,7 @@ def quan_tri_sao_luu(request):
     return redirect("qt_tong_quan")
 
 
-# ====================================================================== Kiểm tra sống (docker healthcheck)
+# ====================================================================== Kiểm tra sống (systemd / giám sát)
 def healthz(request):
     with connection.cursor() as c:
         c.execute("SELECT 1")
