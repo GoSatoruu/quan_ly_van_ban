@@ -593,8 +593,11 @@ class HarnessLLMNangCaoTests(TestCase):
             reverse("nv_tao"),
             {
                 "tieu_de": "Nhiệm vụ có mốc AI",
-                "dau_ra-TOTAL_FORMS": 1,
+                "uu_tien": 2,
+                "dau_ra-TOTAL_FORMS": 0,
                 "dau_ra-INITIAL_FORMS": 0,
+                "dau_ra-MIN_NUM_FORMS": 0,
+                "dau_ra-MAX_NUM_FORMS": 1000,
                 "moc_json": json.dumps([{"ten": "Mốc 1", "han": "2026-12-20"}, {"ten": "Mốc 2", "han": ""}]),
             },
         )
