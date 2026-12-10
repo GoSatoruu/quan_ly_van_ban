@@ -23,7 +23,7 @@
             data-preview-title="{{ vb.ten_ngan }} – {{ vb.trich_yeu|truncatechars:80 }}"
             data-preview-badge="{{ vb.get_chieu_display }}"
             data-preview-type="{{ vb.loai_xem_truoc }}">Xem toàn màn hình</button>
-          <a href="{% url 'vb_tai' vb.pk %}?dl=1">{{ vb.ten_file_goc|default:"Tải về" }}</a>
+          <a href="{% url 'vb_tai' vb.pk %}?dl=1" download>{{ vb.ten_file_goc|default:"Tải về" }}</a>
         </span>
       {% else %}—{% endif %}
     </dd>

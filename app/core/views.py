@@ -614,21 +614,31 @@ def _xu_ly(request, nv, hd):
     raise LoiNghiepVu("Thao tác không hợp lệ.")
 
 
+def _la_xhr_upload(request):
+    return (
+        request.headers.get("X-Requested-With") == "fetch"
+        and request.headers.get("X-Upload-Xhr") == "1"
+    )
+
+
 @login_required
 @require_POST
 def nhiem_vu_hanh_dong(request, pk):
     nv = get_object_or_404(_nhiem_vu(), pk=pk)
     hd = request.POST.get("hanh_dong", "")
+    thanh_cong = False
     try:
         with transaction.atomic():
             thong_bao = _xu_ly(request, nv, hd)
     except LoiNghiepVu as e:
         messages.error(request, str(e))
     else:
+        thanh_cong = True
         messages.success(request, thong_bao)
-        if hd == "an":
-            return redirect("nv_list")
-    return redirect(_next(request, _url_mo("nv_list", nv.pk)))
+    dest = reverse("nv_list") if (thanh_cong and hd == "an") else _next(request, _url_mo("nv_list", nv.pk))
+    if _la_xhr_upload(request):
+        return JsonResponse({"ok": thanh_cong, "redirect": dest})
+    return redirect(dest)
 
 
 # ====================================================================== Văn bản
@@ -710,9 +720,14 @@ def _luu_van_ban(request, vb):
         vb = form.save()
         messages.success(request, f"Đã lưu văn bản {vb.ten_ngan}.")
         if request.POST.get("tao_nhiem_vu"):
-            return redirect(f"{reverse('nv_tao')}?{urlencode({'dau_vao': vb.pk})}")
-        return redirect(_url_mo("vb_list", vb.pk))
-    return render(request, "core/van_ban_form.html", {"form": form, "vb": vb})
+            dest = f"{reverse('nv_tao')}?{urlencode({'dau_vao': vb.pk})}"
+        else:
+            dest = _url_mo("vb_list", vb.pk)
+        if _la_xhr_upload(request):
+            return JsonResponse({"ok": True, "redirect": dest})
+        return redirect(dest)
+    status_code = 422 if (request.method == "POST" and _la_xhr_upload(request)) else 200
+    return render(request, "core/van_ban_form.html", {"form": form, "vb": vb}, status=status_code)
 
 
 @login_required

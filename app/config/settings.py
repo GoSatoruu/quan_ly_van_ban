@@ -119,6 +119,14 @@ if HERMES_MODE in ("http", "api"):  # giá trị cũ của bản dùng API
 HERMES_CLI_CMD = os.environ.get("HERMES_CLI_CMD", "hermes chat -q").strip()
 HERMES_TIMEOUT = int(os.environ.get("HERMES_TIMEOUT", "120"))
 
+# Tự động đẩy lỗi (ERROR+) lên GitHub Issue ngoài việc lưu logs/loi.log.
+GITHUB_ISSUE_ENABLED = env_bool("GITHUB_ISSUE_ENABLED", False)
+GITHUB_ISSUE_REPO = os.environ.get("GITHUB_ISSUE_REPO", "GoSatoruu/quan_ly_van_ban").strip()
+GITHUB_ISSUE_TOKEN = os.environ.get("GITHUB_ISSUE_TOKEN", "").strip()
+GITHUB_ISSUE_LABELS = os.environ.get("GITHUB_ISSUE_LABELS", "auto-error,bug").strip()
+GITHUB_ISSUE_COOLDOWN = int(os.environ.get("GITHUB_ISSUE_COOLDOWN", "3600"))
+GITHUB_ISSUE_MAX_PER_HOUR = int(os.environ.get("GITHUB_ISSUE_MAX_PER_HOUR", "10"))
+
 # Cache dùng chung giữa các tiến trình gunicorn (lưu bộ đếm đăng nhập sai).
 CACHES = {
     "default": {
@@ -147,10 +155,14 @@ X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
 def _cau_hinh_logging():
-    """Nhật ký: console (WARNING+) và tệp xoay vòng trong LOG_DIR (nếu tạo được thư mục)."""
+    """Nhật ký: console (WARNING+), tệp xoay vòng trong LOG_DIR và tự đẩy GitHub Issue (ERROR+)."""
     fmt = {"chuan": {"format": "%(asctime)s %(levelname)s [%(name)s] %(message)s"}}
-    handlers = {"console": {"class": "logging.StreamHandler", "formatter": "chuan", "level": "WARNING"}}
-    ten_handler = ["console"]
+    handlers = {
+        "console": {"class": "logging.StreamHandler", "formatter": "chuan", "level": "WARNING"},
+        "github_issue": {"class": "core.github_issues.GitHubIssueHandler", "level": "ERROR"},
+    }
+    ten_handler = ["console", "github_issue"]
+    canh_bao_handlers = ["console"]
     try:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         for ten, ten_tep, muc in (("tep_loi", "loi.log", "ERROR"), ("tep_canh_bao", "canh-bao.log", "WARNING")):
@@ -165,6 +177,7 @@ def _cau_hinh_logging():
                 "level": muc,
             }
             ten_handler.append(ten)
+        canh_bao_handlers.append("tep_canh_bao")
     except OSError:
         pass  # không ghi được tệp (vd. thư mục chỉ đọc): vẫn ghi ra console
     return {
@@ -172,7 +185,11 @@ def _cau_hinh_logging():
         "disable_existing_loggers": False,
         "formatters": fmt,
         "handlers": handlers,
-        # loi.log: mọi lỗi (kèm traceback) — 500, ngoại lệ chưa bắt, lỗi gọi Hermes...
+        "loggers": {
+            # Nhật ký nội bộ khi gửi GitHub Issue thất bại: không lặp lại vào github_issue handler
+            "qlvb.github_issues": {"handlers": canh_bao_handlers, "level": "WARNING", "propagate": False},
+        },
+        # loi.log + github_issue: mọi lỗi (kèm traceback) — 500, ngoại lệ chưa bắt, lỗi gọi Hermes...
         # canh-bao.log: từ WARNING trở lên (cảnh báo gọi LLM/Hermes, cảnh báo của Django...)
         "root": {"handlers": ten_handler, "level": "WARNING"},
     }

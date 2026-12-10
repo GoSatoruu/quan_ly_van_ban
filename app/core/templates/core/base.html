@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}Quản lý văn bản & nhiệm vụ{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'core/app.css' %}?v=7">
+  <link rel="stylesheet" href="{% static 'core/app.css' %}?v=8">
 </head>
 <body>
 {% if messages %}
@@ -127,7 +127,7 @@
     </div>
     <div class="preview-head-actions">
       <a id="preview-open-tab" class="btn" href="#" target="_blank" rel="noopener">Mở tab mới</a>
-      <a id="preview-download" class="btn primary" href="#">Tải về</a>
+      <a id="preview-download" class="btn primary" href="#" download>Tải về</a>
       <button type="button" class="btn icon" data-preview-close title="Đóng (Esc)" aria-label="Đóng xem trước">✕</button>
     </div>
   </div>
@@ -148,6 +148,6 @@
     <span id="upload-pct" class="mono">0%</span>
   </div>
 </div>
-<script src="{% static 'core/app.js' %}?v=7"></script>
+<script src="{% static 'core/app.js' %}?v=8"></script>
 </body>
 </html>

@@ -96,7 +96,7 @@
               data-preview-title="{{ vb.ten_ngan }} – {{ vb.trich_yeu|truncatechars:80 }}"
               data-preview-badge="VB đầu vào / Chỉ đạo"
               data-preview-type="{{ vb.loai_xem_truoc }}">Xem trước</button>
-            <a href="{% url 'vb_tai' vb.pk %}?dl=1">Tải về</a>
+            <a href="{% url 'vb_tai' vb.pk %}?dl=1" download>Tải về</a>
           {% else %}
             <span class="small muted">(Chưa có tệp)</span>
           {% endif %}
@@ -172,7 +172,7 @@
               data-preview-title="{{ d.van_ban.ten_ngan }} – {{ d.van_ban.trich_yeu|truncatechars:80 }}"
               data-preview-badge="VB kết quả"
               data-preview-type="{{ d.van_ban.loai_xem_truoc }}">Xem trước</button>
-            <a href="{% url 'vb_tai' d.van_ban.pk %}?dl=1">Tải về</a>
+            <a href="{% url 'vb_tai' d.van_ban.pk %}?dl=1" download>Tải về</a>
           {% else %}
             <span class="muted">(Chưa có tệp)</span>
           {% endif %}

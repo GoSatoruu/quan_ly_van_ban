@@ -11,6 +11,7 @@ Tài liệu này dành cho agent chạy **trên chính server Ubuntu** để cà
 | Cập nhật | `sudo bash deploy/update.sh` | `OK` hoặc `KHONG_CO_BAN_MOI` |
 | Ứng dụng còn sống? | `curl -fsS http://127.0.0.1:8000/healthz` | in ra `ok` |
 | Kiểm tra kết nối Hermes (CLI) | `bash deploy/manage.sh kiem_tra_hermes` | mã thoát 0 |
+| Kiểm tra đẩy GitHub Issue | `bash deploy/manage.sh kiem_tra_github` | mã thoát 0 |
 | Sao lưu ngay | `bash deploy/manage.sh sao_luu` | `Đã sao lưu CSDL …` |
 | Xem lỗi gần đây | `tail -n 60 logs/loi.log` | traceback / thông báo lỗi |
 
@@ -19,7 +20,7 @@ Tài liệu này dành cho agent chạy **trên chính server Ubuntu** để cà
 ## Quy tắc an toàn (bắt buộc)
 
 1. **Không bao giờ xoá** các thư mục `DB_PATH`, `FILES_PATH`, `BACKUP_PATH` (xem trong `.env`) hoặc nội dung của chúng. Không chạy `rm -rf` trên các thư mục đó, không xoá `logs/` khi chưa báo người dùng.
-2. **Không in, gửi hay commit** nội dung `.env`, `CLOUDFLARE_TUNNEL_TOKEN`, `SECRET_KEY` hoặc file `/root/qlvb-tai-khoan-quan-tri.txt`. Khi báo cáo cho người dùng, chỉ nói đường dẫn file, không nói mật khẩu.
+2. **Không in, gửi hay commit** nội dung `.env`, `CLOUDFLARE_TUNNEL_TOKEN`, `GITHUB_ISSUE_TOKEN`, `SECRET_KEY` hoặc file `/root/qlvb-tai-khoan-quan-tri.txt`. Khi báo cáo cho người dùng, chỉ nói đường dẫn file, không nói mật khẩu.
 3. **Không sửa code** trong repo trên server. Mọi thay đổi code đi qua GitHub; server chỉ `git pull` qua `deploy/update.sh`. Script sẽ từ chối cập nhật nếu repo có thay đổi local.
 4. **Không tự khôi phục CSDL** từ bản sao lưu. Nếu `update.sh` báo `DA_QUAY_LUI` hoặc `LOI`, dừng lại và báo cho người dùng kèm 60 dòng log cuối (`tail -n 60 logs/loi.log logs/gunicorn-loi.log` và `journalctl -u qlvb -n 60 --no-pager`). Log có thể chứa nội dung văn bản: chỉ trích phần traceback/thông báo lỗi.
 5. **Không chạy** `manage.py tao_du_lieu_mau` trên server thật (đó là dữ liệu demo).
@@ -51,6 +52,8 @@ Các biến môi trường mà `install.sh` đọc (thứ tự ưu tiên: biến
 | `QLVB_ADMIN_USER` | Không | `quantri` | Tên tài khoản quản trị đầu tiên |
 | `QLVB_ADMIN_PASSWORD` | Không | ngẫu nhiên | Bỏ trống: tạo ngẫu nhiên, lưu ở `/root/qlvb-tai-khoan-quan-tri.txt` (chmod 600) |
 | `HERMES_MODE`, `HERMES_CLI_CMD`, `HERMES_TIMEOUT` | Không | `auto`, `<đường dẫn hermes> chat -q` (tự dò), `120` | Gọi Hermes qua CLI (mục dưới) |
+| `GITHUB_ISSUE_ENABLED`, `GITHUB_ISSUE_REPO`, `GITHUB_ISSUE_TOKEN` | Không | `0`, `GoSatoruu/quan_ly_van_ban`, trống | Tự động tạo/cập nhật GitHub Issue khi ghi nhận lỗi `ERROR`+ |
+| `GITHUB_ISSUE_LABELS`, `GITHUB_ISSUE_COOLDOWN`, `GITHUB_ISSUE_MAX_PER_HOUR` | Không | `auto-error,bug`, `3600`, `10` | Nhãn issue, thời gian chống trùng (giây) và giới hạn mỗi giờ |
 
 Chạy lại `install.sh` bất cứ lúc nào là an toàn: giữ `SECRET_KEY`, token, cấu hình Hermes, tài khoản và dữ liệu. Chỉ những biến bạn truyền vào mới thay đổi.
 
@@ -73,7 +76,7 @@ Sau khi cài, nhắc người dùng làm phần việc trên Cloudflare (agent k
 
 ## Nhật ký lỗi
 
-Nằm trong repo tại `logs/` (đã `.gitignore`): `loi.log` (ERROR + traceback), `canh-bao.log`, `gunicorn-loi.log`, `gunicorn-truy-cap.log`, `sao-luu.log`, `trien-khai.log` (install/update). Khi người dùng báo "ứng dụng lỗi", đọc `tail -n 60 logs/loi.log` trước.
+Nằm trong repo tại `logs/` (đã `.gitignore`): `loi.log` (ERROR + traceback), `canh-bao.log`, `gunicorn-loi.log`, `gunicorn-truy-cap.log`, `sao-luu.log`, `trien-khai.log` (install/update). Khi người dùng báo "ứng dụng lỗi", đọc `tail -n 60 logs/loi.log` trước. Nếu bật `GITHUB_ISSUE_ENABLED=1` và đặt `GITHUB_ISSUE_TOKEN`, mọi lỗi `ERROR`+ cũng được đẩy bất đồng bộ lên GitHub Issue (có gộp lỗi trùng theo fingerprint và che bí mật); kiểm tra bằng `bash deploy/manage.sh kiem_tra_github`.
 
 ## Cập nhật định kỳ
 

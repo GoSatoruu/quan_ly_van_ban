@@ -177,9 +177,10 @@ h3 { font-size: 1.08rem; margin: 0 0 .6rem; }
 }
 .sidebar-brand {
   display: flex;
-  align-items: center;
-  gap: .85rem;
-  padding: .3rem .45rem 1rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .5rem;
+  padding: .35rem .5rem .95rem;
   border-bottom: 1px solid var(--sidebar-line);
   color: var(--sidebar-hi);
 }
@@ -388,11 +389,13 @@ main.narrow { max-width: 880px; }
 .footer-logo { height: 20px; width: auto; display: block; opacity: .7; transition: opacity .15s; }
 .footer-logo:hover { opacity: 1; }
 
-/* ---------- Logo nhận diện (thay con dấu VB) ---------- */
-.brand-logo { height: 40px; width: auto; display: block; flex-shrink: 0; }
-.brand-logo-lg { height: 92px; }
+/* ---------- Logo nhận diện ---------- */
+.brand-logo { height: 30px; width: auto; max-width: 100%; display: block; flex-shrink: 0; }
+.brand-logo-lg { height: auto; width: min(240px, 100%); max-width: 100%; }
+.sidebar .brand-logo,
+.login-hero .brand-logo { filter: invert(1) hue-rotate(180deg); }
 @media (prefers-color-scheme: dark) {
-  .brand-logo { filter: invert(1) hue-rotate(180deg); }
+  .nav-loading-logo { filter: invert(1) hue-rotate(180deg); }
 }
 
 /* ---------- Màn hình chờ khi chuyển tính năng ---------- */
@@ -418,7 +421,7 @@ main.narrow { max-width: 880px; }
   color: var(--muted);
   font-weight: 600;
 }
-.nav-loading-logo { height: 48px; width: auto; }
+.nav-loading-logo { height: 40px; width: auto; max-width: min(220px, 70vw); display: block; }
 .nav-spinner {
   width: 28px;
   height: 28px;
@@ -452,6 +455,7 @@ main.narrow { max-width: 880px; }
   box-shadow: var(--shadow-lg);
   text-align: center;
 }
+#upload-detail { overflow-wrap: anywhere; word-break: break-word; max-width: 100%; }
 .upload-track {
   width: 100%;
   height: 10px;
@@ -912,6 +916,7 @@ main.login-main { display: grid; place-items: center; max-width: none; padding: 
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
 .login-hero {
   position: relative;
+  min-width: 0;
   padding: 2.6rem 2.4rem;
   color: #d9d2c3;
   background:
@@ -936,7 +941,7 @@ main.login-main { display: grid; place-items: center; max-width: none; padding: 
   align-items: baseline;
 }
 .hero-ro li::before { content: counter(ro, decimal-leading-zero); font-size: .8rem; color: #e0583f; font-family: var(--mono); letter-spacing: .05em; }
-.login { margin: 0; border: 0; border-radius: 0; box-shadow: none; padding: 2.6rem 2.4rem; display: grid; align-content: center; gap: .9rem; }
+.login { min-width: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; padding: 2.6rem 2.4rem; display: grid; align-content: center; gap: .9rem; }
 .login h1 { font-size: 1.55rem; }
 .login form { display: grid; gap: .9rem; margin-top: .3rem; }
 .login label { display: grid; gap: .3rem; font-weight: 600; font-size: .9rem; color: var(--ink-2); }
@@ -976,6 +981,7 @@ main.login-main { display: grid; place-items: center; max-width: none; padding: 
   .calendar-popover { left: 0; max-width: calc(100vw - 1.8rem); }
   .login-split { grid-template-columns: 1fr; }
   .login-hero { padding: 1.8rem; }
+  .brand-logo-lg { width: min(200px, 100%); }
   .hero-ro { grid-template-columns: 1fr 1fr; }
   .hero-ro li { font-size: 1.1rem; }
   .login { padding: 1.8rem; }

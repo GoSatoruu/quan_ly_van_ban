@@ -46,7 +46,7 @@
   <div class="box">
     <h1>Định dạng tệp chưa hỗ trợ xem trực tiếp</h1>
     <p class="meta"><b>{{ ten }}</b><br>{{ vb.trich_yeu|truncatechars:140 }}</p>
-    <a class="btn" href="{% url 'vb_tai' vb.pk %}?dl=1" target="_top">Tải tệp về máy</a>
+    <a class="btn" href="{% url 'vb_tai' vb.pk %}?dl=1" target="_top" download>Tải tệp về máy</a>
   </div>
 </body>
 </html>

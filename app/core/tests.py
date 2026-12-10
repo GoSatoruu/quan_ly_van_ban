@@ -761,7 +761,7 @@ class QuanTriTichHopTests(TestCase):
         self.client.force_login(self.user)
         r_403 = self.client.get(reverse("qt_tong_quan"))
         self.assertEqual(r_403.status_code, 403)
-        self.assertContains(self.client.get(reverse("nv_list")), "Quản trị", status_code=200)
+        self.assertNotContains(self.client.get(reverse("nv_list")), f'href="{reverse("qt_tong_quan")}"', status_code=200)
 
         self.client.force_login(self.staff)
         r_nav = self.client.get(reverse("nv_list"))

@@ -113,6 +113,8 @@ Mọi log nằm ở `<repo>/logs/` (đổi bằng `LOG_DIR` trong `.env`). Thư 
 
 `loi.log` và `canh-bao.log` tự xoay vòng (5 MB × 5 tệp); các tệp còn lại xoay vòng bằng logrotate hằng tuần. Xem nhanh: `tail -n 50 logs/loi.log`.
 
+Nếu muốn hệ thống tự động đẩy lỗi `ERROR`+ lên GitHub Issue (có gộp lỗi trùng và che dữ liệu nhạy cảm), đặt `GITHUB_ISSUE_ENABLED=1`, `GITHUB_ISSUE_TOKEN=<fine-grained PAT>` (quyền `Issues: Read and write`, nên dùng repo private) trong `.env`, rồi chạy `bash deploy/manage.sh kiem_tra_github` để kiểm tra.
+
 ### Nhúng trực tiếp API LLM hoặc dùng Hermes Agent
 
 1. **API LLM nhúng trên web (không cần cài thêm gì trên server):**

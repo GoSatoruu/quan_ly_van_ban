@@ -19,7 +19,7 @@
   {% if ds_don_vi %}
   <form method="get" class="filter">
     <input type="hidden" name="loc" value="{{ loc }}"><input type="hidden" name="q" value="{{ q }}">
-    <select name="don_vi" onchange="this.form.submit()">
+    <select name="don_vi" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()">
       <option value="">Tất cả đơn vị</option>
       {% for d in ds_don_vi %}<option value="{{ d }}" {% if d == don_vi %}selected{% endif %}>{{ d }}</option>{% endfor %}
     </select>
