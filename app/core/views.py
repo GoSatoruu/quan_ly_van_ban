@@ -405,6 +405,7 @@ def nhiem_vu_trich_xuat_ai(request):
             "warning": kq["warning"],
             "phuong_thuc_gui": kq.get("phuong_thuc_gui", ""),
             "nhan_phuong_thuc": kq.get("nhan_phuong_thuc", ""),
+            "suy_nghi": kq.get("suy_nghi", ""),
             "thoi_gian_giay": kq["thoi_gian_giay"],
             "van_ban": _van_ban_json(vb_obj) if vb_obj is not None else None,
             "nhiem_vu": kq["nhiem_vu"],

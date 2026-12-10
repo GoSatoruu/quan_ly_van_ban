@@ -557,8 +557,8 @@ Hãy phân tích văn bản chỉ đạo và trả về DUY NHẤT một đối 
     "trich_yeu": "Trích yếu ngắn gọn, chính xác nội dung chính của văn bản"
   }},
   "nhiem_vu": {{
-    "tieu_de": "Tên ngắn gọn của nhiệm vụ, bắt đầu bằng động từ hành động (<= 200 ký tự)",
-    "noi_dung": "Tóm tắt đầy đủ nội dung công việc, yêu cầu cụ thể cần triển khai (dạng gạch đầu dòng rõ ràng)",
+    "tieu_de": "Bắt buộc: chép nguyên văn trích yếu của văn bản (van_ban.trich_yeu) vào đây — tên nhiệm vụ PHẢI là trích yếu văn bản, không đặt lại tên, không rút gọn, không thêm động từ (<= 300 ký tự)",
+    "noi_dung": "Tóm tắt toàn bộ nhiệm vụ được giao đề cập trong văn bản đầu vào: liệt kê từng công việc cụ thể phải thực hiện, yêu cầu/kết quả mong muốn, đối tượng thực hiện, thời hạn từng bước (dạng gạch đầu dòng, đầy đủ, không bỏ sót yêu cầu nào)",
     "pham_vi": "Phạm vi đối tượng, địa bàn, số liệu hoặc giới hạn thực hiện (chuỗi rỗng nếu không nêu)",
     "nguon_giao_viec": "Chỉ điền khi văn bản KHÔNG có số ký hiệu (vd: Kết luận họp giao ban ngày...); nếu đã có văn bản đính kèm để rỗng",
     "chu_tri_id": null,
@@ -591,6 +591,8 @@ Hãy phân tích văn bản chỉ đạo và trả về DUY NHẤT một đối 
 }}
 
 Hợp đồng ánh xạ trường bắt buộc:
+- `nhiem_vu.tieu_de` PHẢI là trích yếu văn bản: chép nguyên nội dung `van_ban.trich_yeu` vào `nhiem_vu.tieu_de`, không đặt tên khác, không rút gọn, không thêm động từ.
+- `nhiem_vu.noi_dung` PHẢI là tóm tắt toàn bộ nhiệm vụ được giao trong văn bản: gạch đầu dòng từng công việc cụ thể, yêu cầu/kết quả mong muốn, đối tượng thực hiện, thời hạn từng bước; không để trống hay chỉ nhắc lại tên văn bản.
 - Chỉ điền thông tin có căn cứ trong văn bản hoặc yêu cầu bổ sung, KHÔNG bịa số ký hiệu hay ngày tháng.
 - Phân biệt rạch ròi `van_ban.co_quan_ban_hanh` (nơi phát hành văn bản) với `nhiem_vu.don_vi` (phòng/ban nội bộ chịu trách nhiệm thực hiện).
 - Mã `loai` và `dau_ra[].loai_van_ban` phải dùng đúng MÃ VIẾT TẮT (`CV`, `QD`, `KH`, `BC`, `TTr`, `TB`, `CT`, `BB`, `KHAC`).
@@ -883,7 +885,7 @@ def _openai_user_content(prompt, attachment, style):
     return prompt
 
 
-def _goi_openai_compatible(url, cfg, prompt, system_prompt, attachment=None, json_mode=True):
+def _goi_openai_compatible(url, cfg, prompt, system_prompt, attachment=None, json_mode=True, meta=None):
     model = cfg["model"]
     api_key = cfg["api_key"]
     timeout = cfg["timeout"]
@@ -949,6 +951,9 @@ def _goi_openai_compatible(url, cfg, prompt, system_prompt, attachment=None, jso
         choices = body.get("choices")
         if isinstance(choices, list) and choices:
             msg = choices[0].get("message") or {}
+            reasoning = msg.get("reasoning_content") or msg.get("reasoning")
+            if meta is not None and isinstance(reasoning, str) and reasoning.strip():
+                meta["suy_nghi"] = reasoning.strip()[:6000]
             msg_content = msg.get("content")
             if isinstance(msg_content, list):
                 content = "\n".join(
@@ -963,7 +968,7 @@ def _goi_openai_compatible(url, cfg, prompt, system_prompt, attachment=None, jso
     return content, None, used_tag
 
 
-def _goi_gemini(url, cfg, prompt, system_prompt, attachment=None, json_mode=True):
+def _goi_gemini(url, cfg, prompt, system_prompt, attachment=None, json_mode=True, meta=None):
     api_key = cfg["api_key"]
     if not api_key:
         return "", "Chưa nhập API key cho Google Gemini.", "text"
@@ -1005,6 +1010,13 @@ def _goi_gemini(url, cfg, prompt, system_prompt, attachment=None, json_mode=True
         cands = body.get("candidates")
         if isinstance(cands, list) and cands:
             c_parts = (cands[0].get("content") or {}).get("parts") or []
+            thoughts = [
+                p.get("text", "")
+                for p in c_parts
+                if isinstance(p, dict) and p.get("text") and p.get("thought")
+            ]
+            if meta is not None and thoughts:
+                meta["suy_nghi"] = "\n".join(thoughts).strip()[:6000]
             texts = [
                 p.get("text", "")
                 for p in c_parts
@@ -1014,7 +1026,7 @@ def _goi_gemini(url, cfg, prompt, system_prompt, attachment=None, json_mode=True
     return content, None, used_tag
 
 
-def _goi_anthropic(url, cfg, prompt, system_prompt, attachment=None):
+def _goi_anthropic(url, cfg, prompt, system_prompt, attachment=None, meta=None):
     api_key = cfg["api_key"]
     if not api_key:
         return "", "Chưa nhập API key cho Anthropic Claude.", "text"
@@ -1065,6 +1077,12 @@ def _goi_anthropic(url, cfg, prompt, system_prompt, attachment=None):
 
     content = ""
     if isinstance(body, dict) and isinstance(body.get("content"), list):
+        if meta is not None:
+            thinking = "\n".join(
+                b.get("thinking", "") for b in body["content"] if isinstance(b, dict) and b.get("type") == "thinking"
+            ).strip()
+            if thinking:
+                meta["suy_nghi"] = thinking[:6000]
         content = "\n".join(
             b.get("text", "") for b in body["content"] if isinstance(b, dict) and b.get("type") == "text"
         )
@@ -1090,12 +1108,12 @@ def goi_llm_api(prompt, system_prompt="", config=None, attachment=None, json_mod
     protocol = cfg.get("protocol") or info["protocol"]
 
     if protocol == "gemini":
-        content, err, used_tag = _goi_gemini(url, cfg, prompt, sys_msg, attachment=attachment, json_mode=json_mode)
+        content, err, used_tag = _goi_gemini(url, cfg, prompt, sys_msg, attachment=attachment, json_mode=json_mode, meta=meta)
     elif protocol == "anthropic":
-        content, err, used_tag = _goi_anthropic(url, cfg, prompt, sys_msg, attachment=attachment)
+        content, err, used_tag = _goi_anthropic(url, cfg, prompt, sys_msg, attachment=attachment, meta=meta)
     else:
         content, err, used_tag = _goi_openai_compatible(
-            url, cfg, prompt, sys_msg, attachment=attachment, json_mode=json_mode
+            url, cfg, prompt, sys_msg, attachment=attachment, json_mode=json_mode, meta=meta
         )
 
     if meta is not None:
@@ -1713,9 +1731,12 @@ def chuan_hoa_ket_qua(raw, filename, ds_can_bo, has_dau_vao=True):
                 moc_tien_do.append({"ten": ten_m, "han": han_m})
 
     han_raw = nv_raw.get("han_hoan_thanh") or nv_raw.get("han") or nv_raw.get("thoi_han")
+    noi_dung_out = str(nv_raw.get("noi_dung") or "").strip()
+    if not noi_dung_out:
+        noi_dung_out = vb_trich_yeu
     nhiem_vu_out = {
-        "tieu_de": str(nv_raw.get("tieu_de") or vb_trich_yeu).strip()[:300],
-        "noi_dung": str(nv_raw.get("noi_dung") or "").strip(),
+        "tieu_de": vb_trich_yeu[:300],
+        "noi_dung": noi_dung_out,
         "pham_vi": str(nv_raw.get("pham_vi") or "").strip(),
         "nguon_giao_viec": str(nv_raw.get("nguon_giao_viec") or "").strip()[:300],
         "chu_tri_id": chu_tri_id,
@@ -1851,6 +1872,7 @@ def trich_xuat_nhiem_vu_tu_tep(
         "phuong_thuc_gui": phuong_thuc_gui,
         "nhan_phuong_thuc": _nhan_phuong_thuc(phuong_thuc_gui, attach_kind),
         "thoi_gian_giay": round(time.monotonic() - t0, 2),
+        "suy_nghi": meta.get("suy_nghi", ""),
         "van_ban": data["van_ban"],
         "nhiem_vu": data["nhiem_vu"],
         "moc_tien_do": data["moc_tien_do"],

@@ -133,6 +133,17 @@
   </div>
   <div id="preview-body" class="preview-body"></div>
 </div>
+<div id="think-panel" class="think-panel" aria-hidden="true" aria-label="Quá trình suy nghĩ của AI">
+  <div class="think-header">
+    <div class="think-header-left">
+      <div class="think-dot"></div>
+      <span id="think-label">Đang phân tích…</span>
+    </div>
+    <button type="button" class="think-close" id="think-close" aria-label="Đóng">✕</button>
+  </div>
+  <div class="think-body" id="think-body"></div>
+  <div class="think-footer" id="think-footer"></div>
+</div>
 <div id="nav-loading" class="nav-loading" aria-hidden="true">
   <div class="nav-loading-card">
     <img src="{% static 'core/logo.png' %}" alt="" class="nav-loading-logo">

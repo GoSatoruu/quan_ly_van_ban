@@ -251,6 +251,62 @@
     }
   });
 
+  // Side panel suy nghĩ AI (think panel)
+  const thinkPanel = document.getElementById("think-panel");
+  const thinkLabel = document.getElementById("think-label");
+  const thinkBody = document.getElementById("think-body");
+  const thinkFooter = document.getElementById("think-footer");
+  const thinkClose = document.getElementById("think-close");
+  let thinkAutoHideTimer = null;
+
+  function openThinkPanel(label) {
+    if (!thinkPanel) return;
+    clearTimeout(thinkAutoHideTimer);
+    if (thinkLabel) thinkLabel.textContent = label || "Đang phân tích…";
+    if (thinkBody) thinkBody.textContent = "";
+    if (thinkFooter) thinkFooter.textContent = "";
+    thinkPanel.classList.remove("closing");
+    thinkPanel.classList.add("open", "running");
+    thinkPanel.setAttribute("aria-hidden", "false");
+  }
+
+  function appendThinkLine(text) {
+    if (!thinkBody) return;
+    thinkBody.textContent += text;
+    thinkBody.scrollTop = thinkBody.scrollHeight;
+  }
+
+  function closeThinkPanel(delay) {
+    if (!thinkPanel) return;
+    clearTimeout(thinkAutoHideTimer);
+    thinkPanel.classList.remove("running");
+    if (!delay) {
+      thinkPanel.classList.remove("open");
+      thinkPanel.setAttribute("aria-hidden", "true");
+      return;
+    }
+    thinkAutoHideTimer = setTimeout(() => {
+      thinkPanel.classList.add("closing");
+      setTimeout(() => {
+        thinkPanel.classList.remove("open", "closing");
+        thinkPanel.setAttribute("aria-hidden", "true");
+      }, 280);
+    }, delay);
+  }
+
+  function finishThinkPanel(engine, sec, thinking) {
+    if (!thinkPanel) return;
+    thinkPanel.classList.remove("running");
+    if (thinkLabel) thinkLabel.textContent = "Hoàn tất";
+    if (thinkBody && thinking) thinkBody.textContent = thinking;
+    if (thinkFooter) thinkFooter.textContent = engine ? `${engine}${sec ? " · " + sec + "s" : ""}` : "";
+    closeThinkPanel(thinking ? 6000 : 2200);
+  }
+
+  if (thinkClose) {
+    thinkClose.addEventListener("click", () => closeThinkPanel(0));
+  }
+
   // Đồng hồ & ngày hiện tại trên header
   const clockEl = document.getElementById("live-clock");
   const dateEl = document.getElementById("live-date");
@@ -644,7 +700,23 @@
       aiBtn.disabled = true;
       aiBtn.textContent = "Đang phân tích…";
       aiStatus.textContent = "Đang phân tích văn bản và trích xuất thông tin 6 rõ…";
-
+      openThinkPanel("Đang tạo nhiệm vụ…");
+      const thinkSteps = [
+        "• Đọc văn bản đầu vào…",
+        "\n• Nhận diện số ký hiệu, ngày ban hành, cơ quan…",
+        "\n• Xác định trích yếu làm tên nhiệm vụ…",
+        "\n• Trích xuất nhiệm vụ được giao, chủ trì, phối hợp…",
+        "\n• Đối chiếu danh bạ cán bộ…",
+        "\n• Tạo đề xuất đầu ra yêu cầu…",
+        "\n• Chuẩn hoá dữ liệu 6 rõ…",
+      ];
+      let stepIdx = 0;
+      const thinkTimer = setInterval(() => {
+        if (stepIdx < thinkSteps.length) {
+          appendThinkLine(thinkSteps[stepIdx]);
+          stepIdx += 1;
+        }
+      }, 700);
       try {
         const resp = await fetch(aiCard.dataset.extractUrl, {
           method: "POST",
@@ -705,6 +777,8 @@
         const sec = data.thoi_gian_giay ? ` · ${data.thoi_gian_giay}s` : "";
         okSpan.textContent = `Đã điền sẵn (${data.engine}${sec}).`;
         aiStatus.appendChild(okSpan);
+        clearInterval(thinkTimer);
+        finishThinkPanel(data.engine, data.thoi_gian_giay, data.suy_nghi || "");
 
         if (data.nhan_phuong_thuc) {
           const modeBadge = document.createElement("span");
@@ -757,12 +831,17 @@
           }
         }
       } catch (err) {
+        clearInterval(thinkTimer);
         aiStatus.innerHTML = "";
         const errSpan = document.createElement("span");
         errSpan.className = "error";
         errSpan.textContent = `Không trích xuất được: ${err.message}`;
         aiStatus.appendChild(errSpan);
+        if (thinkLabel) thinkLabel.textContent = "Thất bại";
+        if (thinkBody) thinkBody.textContent = "Không trích xuất được: " + err.message;
+        closeThinkPanel(3500);
       } finally {
+        clearInterval(thinkTimer);
         aiBtn.disabled = false;
         aiBtn.textContent = "Phân tích & Điền tự động";
       }
