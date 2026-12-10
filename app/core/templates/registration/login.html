@@ -1,10 +1,11 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block title %}Đăng nhập{% endblock %}
 {% block main_class %}login-main{% endblock %}
 {% block content %}
 <div class="login-split">
   <section class="login-hero" aria-hidden="true">
-    <span class="seal seal-lg"><span>VB</span></span>
+    <img src="{% static 'core/logo.png' %}" alt="Project Orchestrator" class="brand-logo brand-logo-lg">
     <p class="hero-kicker">Sổ văn bản &amp; nhiệm vụ</p>
     <ol class="hero-ro">
       <li>Rõ việc</li><li>Rõ người</li><li>Rõ thời gian</li>

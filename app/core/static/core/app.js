@@ -1,5 +1,136 @@
 (function () {
   "use strict";
+
+  // Màn hình chờ khi chuyển tính năng (điều hướng nội bộ)
+  const navLoading = document.getElementById("nav-loading");
+  function showNavLoading() {
+    if (!navLoading) return;
+    navLoading.classList.add("open");
+    navLoading.setAttribute("aria-hidden", "false");
+  }
+  document.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest("a[href]");
+    if (!a || a.hasAttribute("download") || a.dataset.previewUrl) return;
+    const href = a.getAttribute("href");
+    if (!href || href.startsWith("#") || href.startsWith("javascript:")) return;
+    if ((a.target || "").toLowerCase() === "_blank") return;
+    let url;
+    try { url = new URL(a.href, location.href); } catch (_) { return; }
+    if (url.origin !== location.origin) return;
+    if (url.pathname === location.pathname && url.search === location.search) return;
+    showNavLoading();
+  });
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (e.defaultPrevented || !form || form.method.toLowerCase() !== "get") return;
+    if (form.querySelector('input[type="file"]')) return;
+    showNavLoading();
+  });
+  window.addEventListener("pageshow", () => {
+    if (navLoading) {
+      navLoading.classList.remove("open");
+      navLoading.setAttribute("aria-hidden", "true");
+    }
+  });
+
+  // Đóng băng màn hình + thanh tiến trình khi upload tệp (văn bản đi và văn bản đến)
+  const uploadLock = document.getElementById("upload-lock");
+  const uploadTitle = document.getElementById("upload-title");
+  const uploadDetail = document.getElementById("upload-detail");
+  const uploadBar = document.getElementById("upload-bar");
+  const uploadPct = document.getElementById("upload-pct");
+
+  function setUploadProgress(pct) {
+    if (!uploadBar || !uploadPct) return;
+    uploadBar.classList.remove("indeterminate");
+    uploadBar.style.width = pct + "%";
+    uploadPct.textContent = pct + "%";
+  }
+
+  function openUploadLock(title, detail) {
+    if (!uploadLock) return;
+    if (uploadTitle) uploadTitle.textContent = title;
+    if (uploadDetail) uploadDetail.textContent = detail;
+    setUploadProgress(0);
+    uploadLock.classList.add("open");
+    uploadLock.setAttribute("aria-hidden", "false");
+  }
+
+  function closeUploadLock() {
+    if (!uploadLock) return;
+    uploadLock.classList.remove("open");
+    uploadLock.setAttribute("aria-hidden", "true");
+  }
+
+  function fileSummary(form) {
+    const inputs = Array.from(form.querySelectorAll('input[type="file"]'));
+    const files = inputs.flatMap((inp) => Array.from(inp.files || []));
+    if (!files.length) return "";
+    const total = files.reduce((s, f) => s + f.size, 0);
+    const mb = (total / (1024 * 1024)).toFixed(1);
+    const names = files.map((f) => f.name).join(", ");
+    return `${files.length} tệp · ${mb} MB — ${names}`;
+  }
+
+  function uploadViaXhr(form, title, detail) {
+    const xhr = new XMLHttpRequest();
+    const fd = new FormData(form);
+    if (form.dataset.clickedSubmit) fd.append(form.dataset.clickedSubmit, form.dataset.clickedSubmitValue || "");
+    openUploadLock(title, detail);
+    xhr.open((form.getAttribute("method") || "POST").toUpperCase(), form.getAttribute("action") || location.href);
+    xhr.setRequestHeader("X-Requested-With", "fetch");
+    xhr.upload.addEventListener("progress", (ev) => {
+      if (ev.lengthComputable) setUploadProgress(Math.round((ev.loaded / ev.total) * 100));
+    });
+    xhr.upload.addEventListener("load", () => {
+      if (uploadBar) {
+        uploadBar.classList.remove("indeterminate");
+        uploadBar.style.width = "100%";
+      }
+      if (uploadPct) uploadPct.textContent = "100%";
+      if (uploadTitle) uploadTitle.textContent = "Đang xử lý văn bản…";
+    });
+    xhr.addEventListener("load", () => {
+      const dest = xhr.responseURL || form.getAttribute("action") || location.href;
+      if (xhr.status >= 200 && xhr.status < 400) {
+        location.assign(dest);
+      } else {
+        closeUploadLock();
+        window.alert("Tải tệp lên thất bại (mã " + xhr.status + "). Vui lòng thử lại.");
+      }
+    });
+    xhr.addEventListener("error", () => {
+      closeUploadLock();
+      window.alert("Mất kết nối khi tải tệp lên. Vui lòng kiểm tra mạng và thử lại.");
+    });
+    xhr.send(fd);
+  }
+
+  let clickedSubmit = null;
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, input[type='submit']");
+    clickedSubmit = btn && btn.form ? btn : null;
+  }, true);
+
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (!form || e.defaultPrevented) return;
+    const files = Array.from(form.querySelectorAll('input[type="file"]')).flatMap((inp) => Array.from(inp.files || []));
+    if (!files.length) return;
+    e.preventDefault();
+    if (clickedSubmit && clickedSubmit.name) {
+      form.dataset.clickedSubmit = clickedSubmit.name;
+      form.dataset.clickedSubmitValue = clickedSubmit.value || "";
+    }
+    const chieuSel = form.querySelector('select[name="chieu"], select[name="vb-chieu"]');
+    const chieu = chieuSel ? chieuSel.value : "";
+    const laDi = chieu === "di";
+    const laDen = chieu === "den";
+    const title = laDi ? "Đang tải văn bản đi…" : laDen ? "Đang tải văn bản đến…" : "Đang tải tệp văn bản…";
+    uploadViaXhr(form, title, fileSummary(form));
+  });
+
   const drawer = document.getElementById("drawer");
   const overlay = document.getElementById("overlay");
   const body = document.getElementById("drawer-body");

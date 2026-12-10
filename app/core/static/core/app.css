@@ -388,6 +388,91 @@ main.narrow { max-width: 880px; }
 .footer-logo { height: 20px; width: auto; display: block; opacity: .7; transition: opacity .15s; }
 .footer-logo:hover { opacity: 1; }
 
+/* ---------- Logo nhận diện (thay con dấu VB) ---------- */
+.brand-logo { height: 40px; width: auto; display: block; flex-shrink: 0; }
+.brand-logo-lg { height: 92px; }
+@media (prefers-color-scheme: dark) {
+  .brand-logo { filter: invert(1) hue-rotate(180deg); }
+}
+
+/* ---------- Màn hình chờ khi chuyển tính năng ---------- */
+.nav-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: none;
+  place-items: center;
+  background: color-mix(in srgb, var(--paper) 55%, transparent);
+  backdrop-filter: blur(3px);
+}
+.nav-loading.open { display: grid; }
+.nav-loading-card {
+  display: grid;
+  justify-items: center;
+  gap: .7rem;
+  padding: 1.4rem 2rem;
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  color: var(--muted);
+  font-weight: 600;
+}
+.nav-loading-logo { height: 48px; width: auto; }
+.nav-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid var(--line-strong);
+  border-top-color: var(--seal);
+  animation: nav-spin .7s linear infinite;
+}
+@keyframes nav-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Thanh tiến trình + đóng băng khi upload tệp ---------- */
+.upload-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: none;
+  place-items: center;
+  background: rgba(12, 17, 23, .55);
+  backdrop-filter: blur(3px);
+}
+.upload-lock.open { display: grid; }
+.upload-card {
+  display: grid;
+  justify-items: center;
+  gap: .55rem;
+  width: min(440px, 90vw);
+  padding: 1.5rem 1.6rem;
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+}
+.upload-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--paper-2);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.upload-bar {
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary), var(--seal));
+  transition: width .2s ease;
+}
+.upload-bar.indeterminate { width: 40%; animation: upload-slide 1s ease-in-out infinite; }
+@keyframes upload-slide {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+
 /* ---------- Thông báo ---------- */
 .messages { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 50; width: min(620px, 92vw); }
 .msg {

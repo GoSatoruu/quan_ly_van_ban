@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}Quản lý văn bản & nhiệm vụ{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'core/app.css' %}?v=6">
+  <link rel="stylesheet" href="{% static 'core/app.css' %}?v=7">
 </head>
 <body>
 {% if messages %}
@@ -18,7 +18,7 @@
 <div class="app-shell">
   <aside class="sidebar" id="sidebar" aria-label="Điều hướng chính">
     <a class="sidebar-brand" href="{% url 'nv_list' %}">
-      <span class="seal" aria-hidden="true"><span>VB</span></span>
+      <img src="{% static 'core/logo.png' %}" alt="" class="brand-logo">
       <span class="brand-text">
         <span class="brand-code">QLVB</span>
         <span class="brand-sub">Sổ văn bản &amp; nhiệm vụ</span>
@@ -133,6 +133,21 @@
   </div>
   <div id="preview-body" class="preview-body"></div>
 </div>
-<script src="{% static 'core/app.js' %}?v=6"></script>
+<div id="nav-loading" class="nav-loading" aria-hidden="true">
+  <div class="nav-loading-card">
+    <img src="{% static 'core/logo.png' %}" alt="" class="nav-loading-logo">
+    <div class="nav-spinner" aria-hidden="true"></div>
+    <span>Đang tải…</span>
+  </div>
+</div>
+<div id="upload-lock" class="upload-lock" aria-hidden="true">
+  <div class="upload-card" role="status" aria-live="polite">
+    <strong id="upload-title">Đang tải tệp lên…</strong>
+    <span id="upload-detail" class="small muted"></span>
+    <div class="upload-track"><div id="upload-bar" class="upload-bar"></div></div>
+    <span id="upload-pct" class="mono">0%</span>
+  </div>
+</div>
+<script src="{% static 'core/app.js' %}?v=7"></script>
 </body>
 </html>
