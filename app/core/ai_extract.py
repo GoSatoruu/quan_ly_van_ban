@@ -930,6 +930,7 @@ def _goi_openai_compatible(url, cfg, prompt, system_prompt, attachment=None, jso
                 {"role": "user", "content": _openai_user_content(prompt, attachment, style)},
             ],
         }
+        payload["stream"] = False
         if use_temp:
             payload["temperature"] = temperature
         if use_json_fmt:
